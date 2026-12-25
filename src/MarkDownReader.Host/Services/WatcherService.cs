@@ -3,13 +3,21 @@ using System.IO;
 namespace MarkDownReader.Host.Services;
 
 /// <summary>
-/// FileSystemWatcher wrapper with a 180 ms trailing debounce, self-write suppression, hash-based
-/// dedupe and atomic-save / rename handling. Emits <see cref="FsChangedPayload"/> objects (the
-/// owner turns them into the <c>fs:changed</c> event on the UI dispatcher).
+/// FileSystemWatcher wrapper with a 120 ms trailing debounce capped at 400 ms from the first
+/// event of a batch, self-write suppression, hash-based dedupe, atomic-save / rename handling and
+/// short backoff retries when a file is temporarily locked (ProbeKind.Unknown). Emits
+/// <see cref="FsChangedPayload"/> objects (the owner turns them into the <c>fs:changed</c>
+/// event on the UI dispatcher).
 /// </summary>
 public sealed class WatcherService : IDisposable
 {
-    private const int DebounceMs = 180;
+    /// <summary>Trailing debounce after the most recent relevant event.</summary>
+    private const int DebounceMs = 120;
+    /// <summary>Upper bound for a batch, so continuous writes can never starve a refresh.</summary>
+    private const int MaxDebounceWaitMs = 400;
+    /// <summary>Per-path retry delays (ms) when a probe cannot decide because the file is locked.</summary>
+    private static readonly int[] RetryDelaysMs = { 250, 600, 1200 };
+    private const int MaxRetryAttempts = 3;
     private static readonly TimeSpan SelfWriteTtl = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan SilentTtl = TimeSpan.FromSeconds(6);
 
@@ -80,6 +88,7 @@ public sealed class WatcherService : IDisposable
     private readonly List<PendingEvent> _pending = new();
     private readonly Dictionary<string, KnownEntry> _known = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<SuppressionEntry> _suppressions = new();
+    private readonly Dictionary<string, int> _retryCounts = new(StringComparer.OrdinalIgnoreCase);
 
     private FileSystemWatcher? _watcher;
     private string? _root;
@@ -88,6 +97,8 @@ public sealed class WatcherService : IDisposable
     private bool _disposed;
     private bool _rescanPending;
     private int _session;
+    /// <summary>UTC time of the first event in the pending batch (default = no pending batch).</summary>
+    private DateTime _batchFirstEventUtc;
 
     public WatcherService(Action<FsChangedPayload>? emit = null)
     {
@@ -107,6 +118,40 @@ public sealed class WatcherService : IDisposable
         get
         {
             lock (_gate) return _root;
+        }
+    }
+
+    /// <summary>
+    /// Record the state of a file the UI has just read, so the watcher knows it already existed.
+    /// This lets the first external atomic overwrite (temp name -> target) be recognised as an
+    /// in-place change of a known file instead of an unknown-to-unknown rename. It does not emit
+    /// anything and is ignored when the file is outside the currently watched root.
+    /// </summary>
+    public void RememberFile(string path, string sha256, long size, long mtimeMs)
+    {
+        string full;
+        string key;
+        try
+        {
+            full = FsUtil.NormalizeFullPath(path);
+            key = FsUtil.PathKey(path);
+        }
+        catch
+        {
+            return;
+        }
+        lock (_gate)
+        {
+            if (_disposed || _root == null || _watcher == null) return;
+            if (!IsVisibleRealPath(_root, full)) return;
+            _known[key] = new KnownEntry
+            {
+                Exists = true,
+                IsDirectory = false,
+                Sha256 = sha256,
+                Size = size,
+                MtimeMs = mtimeMs,
+            };
         }
     }
 
@@ -280,6 +325,8 @@ public sealed class WatcherService : IDisposable
             _root = rootFull;
             _pending.Clear();
             _known.Clear();
+            _retryCounts.Clear();
+            _batchFirstEventUtc = default;
             _rescanPending = false;
             _timer?.Change(Timeout.Infinite, Timeout.Infinite);
         }
@@ -294,8 +341,8 @@ public sealed class WatcherService : IDisposable
                 Filter = "*",
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName |
                                NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
-                InternalBufferSize = 64 * 1024,
             };
+            ApplyWatcherBufferSize(watcher);
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or PlatformNotSupportedException)
         {
@@ -360,6 +407,8 @@ public sealed class WatcherService : IDisposable
             _root = null;
             _pending.Clear();
             _known.Clear();
+            _retryCounts.Clear();
+            _batchFirstEventUtc = default;
             _rescanPending = false;
             _timer?.Change(Timeout.Infinite, Timeout.Infinite);
         }
@@ -381,6 +430,8 @@ public sealed class WatcherService : IDisposable
             _root = null;
             _pending.Clear();
             _known.Clear();
+            _retryCounts.Clear();
+            _batchFirstEventUtc = default;
             _suppressions.Clear();
             _rescanPending = false;
             timer = _timer;
@@ -405,6 +456,33 @@ public sealed class WatcherService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Prefer a large watch buffer so bursts of events are not dropped. Some filesystems (network
+    /// shares, older Windows builds) reject 256 KB, so fall back to the classic 64 KB and finally
+    /// keep the platform default when even that is refused.
+    /// </summary>
+    private static void ApplyWatcherBufferSize(FileSystemWatcher watcher)
+    {
+        try
+        {
+            watcher.InternalBufferSize = 256 * 1024;
+            return;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or PlatformNotSupportedException or NotSupportedException or UnauthorizedAccessException)
+        {
+            // fall through to the 64 KB fallback
+        }
+
+        try
+        {
+            watcher.InternalBufferSize = 64 * 1024;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or PlatformNotSupportedException or NotSupportedException or UnauthorizedAccessException)
+        {
+            // keep the platform default; the watcher is still usable
+        }
+    }
+
     // ================================================================== event intake + debounce
 
     private void Enqueue(int session, FsEventKind kind, string? path, string? oldPath = null)
@@ -413,6 +491,28 @@ public sealed class WatcherService : IDisposable
         lock (_gate)
         {
             if (_disposed || session != _session || _root == null || _watcher == null) return;
+
+            // Cheap pre-filter BEFORE touching the pending list or the debounce timer, so noise
+            // (ignored build/cache directories, temp files, paths outside the root) can never
+            // reset or starve the debounce for a real document edit.
+            var root = _root;
+            if (kind == FsEventKind.Renamed)
+            {
+                // Keep a rename when either side is a real, visible path: this preserves the
+                // "temp -> target" atomic-save chain and "target -> temp/ignored/outside" moves.
+                if (IsIgnoredOrTempPath(root, path) && IsIgnoredOrTempPath(root, oldPath)) return;
+            }
+            else
+            {
+                if (!FsUtil.IsSameOrInside(root, path)) return;
+                if (FsUtil.IsInIgnoredDirectory(root, path)) return;
+                if (IsTempPath(path)) return;
+            }
+
+            if (_pending.Count == 0 || _batchFirstEventUtc == default)
+            {
+                _batchFirstEventUtc = DateTime.UtcNow;
+            }
             _pending.Add(new PendingEvent(kind, path, oldPath));
             ArmTimerLocked();
         }
@@ -434,6 +534,7 @@ public sealed class WatcherService : IDisposable
             if (_disposed || session != _session || _root == null) return;
             _rescanPending = true;
             _pending.Clear(); // a rescan supersedes pending work
+            _batchFirstEventUtc = DateTime.UtcNow;
             ArmTimerLocked();
         }
     }
@@ -445,9 +546,18 @@ public sealed class WatcherService : IDisposable
         {
             _timer = new Timer(static state => ((WatcherService)state!).OnTimer(), this, Timeout.Infinite, Timeout.Infinite);
         }
+
+        // Trailing debounce of DebounceMs, but a batch never waits longer than MaxDebounceWaitMs
+        // from its first event: continuous write bursts / unrelated churn cannot starve it.
+        var now = DateTime.UtcNow;
+        if (_batchFirstEventUtc == default) _batchFirstEventUtc = now;
+        var elapsedMs = (now - _batchFirstEventUtc).TotalMilliseconds;
+        var remainingMs = Math.Min(DebounceMs, MaxDebounceWaitMs - elapsedMs);
+        if (remainingMs <= 0) remainingMs = 0;
+        var dueMs = (int)Math.Ceiling(remainingMs);
         try
         {
-            _timer.Change(DebounceMs, Timeout.Infinite);
+            _timer.Change(dueMs, Timeout.Infinite);
         }
         catch (ObjectDisposedException)
         {
@@ -483,6 +593,9 @@ public sealed class WatcherService : IDisposable
                 {
                     batch = _pending.ToList();
                     _pending.Clear();
+                    // The next event starts a fresh debounce window; new events that arrive while
+                    // this batch is being processed set a new first-event time in Enqueue.
+                    _batchFirstEventUtc = default;
                     root = _root;
                     session = _session;
                     rescan = _rescanPending;
@@ -520,19 +633,29 @@ public sealed class WatcherService : IDisposable
 
     private async Task ProcessBatchAsync(List<PendingEvent> batch, string root, int session)
     {
+        // 0) Remember which paths got a Created event in this batch. A rename of a file that was
+        //    created in the very same batch over an existing target is an atomic overwrite and
+        //    must not be reported as a rename (the temp source was never a user-visible file).
+        var createdInBatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ev in batch)
+        {
+            if (ev.Kind != FsEventKind.Created) continue;
+            var key = SafePathKey(ev.Path);
+            if (key.Length > 0) createdInBatch.Add(key);
+        }
+
         // 1) Rename chains first, so that "temp -> target" or "old -> new" is reflected before
         //    any companion Changed/Created/Deleted events are deduped against known state.
         var renames = batch.Where(e => e.Kind == FsEventKind.Renamed && !string.IsNullOrEmpty(e.OldPath)).ToList();
         foreach (var chain in BuildRenameChains(renames))
         {
             if (!IsCurrent(session)) return;
-            await ProcessRenameChainAsync(chain.Start, chain.End, root, session).ConfigureAwait(false);
+            await ProcessRenameChainAsync(chain.Start, chain.End, root, session, createdInBatch).ConfigureAwait(false);
         }
 
-        // 2) Plain events in arrival order.
-        foreach (var ev in batch)
+        // 2) Plain events: merge duplicates per path and refresh Markdown/text files first.
+        foreach (var ev in MergePlainEvents(batch))
         {
-            if (ev.Kind == FsEventKind.Renamed) continue;
             if (!IsCurrent(session)) return;
 
             var path = ev.Path;
@@ -554,6 +677,58 @@ public sealed class WatcherService : IDisposable
                     break;
             }
         }
+    }
+
+    private sealed class PlainBatchEntry
+    {
+        public string Path = string.Empty;
+        public FsEventKind LastKind;
+        public bool SawCreated;
+        public int LastIndex;
+    }
+
+    /// <summary>
+    /// Collapse non-rename events of one batch by path: the last event type wins, a Created seen
+    /// anywhere in the group overrides Changed (create + write bursts are one create), and a
+    /// final Deleted stays Deleted. Text/Markdown files are returned first so the document the
+    /// user is reading is always refreshed before other files in the same batch.
+    /// </summary>
+    private static List<PendingEvent> MergePlainEvents(IReadOnlyList<PendingEvent> batch)
+    {
+        var byKey = new Dictionary<string, PlainBatchEntry>(StringComparer.OrdinalIgnoreCase);
+        var entries = new List<PlainBatchEntry>();
+
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var ev = batch[i];
+            if (ev.Kind == FsEventKind.Renamed) continue;
+            var key = SafePathKey(ev.Path);
+            if (key.Length == 0) continue;
+
+            if (!byKey.TryGetValue(key, out var entry))
+            {
+                entry = new PlainBatchEntry();
+                byKey[key] = entry;
+                entries.Add(entry);
+            }
+            entry.Path = ev.Path;
+            entry.LastKind = ev.Kind;
+            entry.LastIndex = i;
+            if (ev.Kind == FsEventKind.Created) entry.SawCreated = true;
+        }
+
+        return entries
+            .OrderBy(e => FsUtil.IsTextFile(e.Path) ? 0 : 1)
+            .ThenBy(e => e.LastIndex)
+            .Select(e =>
+            {
+                FsEventKind kind;
+                if (e.LastKind == FsEventKind.Deleted) kind = FsEventKind.Deleted;
+                else if (e.LastKind == FsEventKind.Created || e.SawCreated) kind = FsEventKind.Created;
+                else kind = FsEventKind.Changed;
+                return new PendingEvent(kind, e.Path, null);
+            })
+            .ToList();
     }
 
     /// <summary>
@@ -605,7 +780,12 @@ public sealed class WatcherService : IDisposable
         return chains;
     }
 
-    private async Task ProcessRenameChainAsync(string start, string end, string root, int session)
+    private async Task ProcessRenameChainAsync(
+        string start,
+        string end,
+        string root,
+        int session,
+        IReadOnlySet<string> createdInBatch)
     {
         var startVisible = IsVisibleRealPath(root, start);
         var endVisible = IsVisibleRealPath(root, end);
@@ -640,6 +820,7 @@ public sealed class WatcherService : IDisposable
         {
             var caseProbe = await ProbeAsync(end).ConfigureAwait(false);
             if (!IsCurrent(session) || caseProbe.Kind == ProbeKind.Unknown) return;
+            ClearRetry(end);
             if (caseProbe.Kind == ProbeKind.Missing)
             {
                 await DeletedOrUpsertAsync(start, session).ConfigureAwait(false);
@@ -668,6 +849,37 @@ public sealed class WatcherService : IDisposable
             return;
         }
 
+        // Atomic overwrite ("temp -> existing target"): the source was never a user-visible file.
+        // Either it was created and renamed within this same batch, or it has never been known to
+        // the watcher while the target was already known to exist (unknown temp naming scheme).
+        // Apply the new content to the target in place and emit no "renamed" event, so an open
+        // target tab can never be missed by rename-based tab matching.
+        var atomicOverwrite = false;
+        lock (_gate)
+        {
+            if (_disposed || session != _session) return;
+            if (startKey.Length > 0 && endKey.Length > 0 &&
+                _known.TryGetValue(endKey, out var knownEnd) && knownEnd != null && knownEnd.Exists)
+            {
+                atomicOverwrite = createdInBatch.Contains(startKey) || !_known.ContainsKey(startKey);
+            }
+        }
+        if (atomicOverwrite)
+        {
+            lock (_gate)
+            {
+                if (_disposed || session != _session) return;
+                // The temp source was never reported as a real file. Remember it as absent so
+                // companion Created/Changed/Deleted events for it in this batch stay silent.
+                if (!_known.ContainsKey(startKey))
+                {
+                    _known[startKey] = KnownEntry.Absent(false);
+                }
+            }
+            await UpsertAsync(end, UpsertHint.Auto, session).ConfigureAwait(false);
+            return;
+        }
+
         // Backup/replace pattern: "target -> backup" followed by "temp -> target". The original
         // path exists again at flush time, so surface the net effect as an in-place change
         // (plus the backup as created) rather than renaming the open tab to the backup file.
@@ -682,6 +894,7 @@ public sealed class WatcherService : IDisposable
         var endProbe = await ProbeAsync(end).ConfigureAwait(false);
         if (!IsCurrent(session)) return;
         if (endProbe.Kind == ProbeKind.Unknown) return;
+        ClearRetry(end);
         if (endProbe.Kind == ProbeKind.Missing)
         {
             await DeletedOrUpsertAsync(start, session).ConfigureAwait(false);
@@ -731,7 +944,15 @@ public sealed class WatcherService : IDisposable
         var probe = await ProbeAsync(path).ConfigureAwait(false);
         if (!IsCurrent(session)) return;
 
-        if (probe.Kind == ProbeKind.Unknown) return;
+        if (probe.Kind == ProbeKind.Unknown)
+        {
+            // File still locked / unreadable after ProbeAsync's own IO retries: keep the intent and
+            // re-enqueue this path later instead of silently dropping the change. Auto behaves
+            // like Created for an unknown path (Created/Changed are handled identically by the UI).
+            ScheduleRetry(path, session, hint == UpsertHint.Changed ? FsEventKind.Changed : FsEventKind.Created);
+            return;
+        }
+        ClearRetry(path);
         if (probe.Kind == ProbeKind.Missing)
         {
             await ApplyMissingAsync(path, session).ConfigureAwait(false);
@@ -745,13 +966,90 @@ public sealed class WatcherService : IDisposable
         var probe = await ProbeAsync(path).ConfigureAwait(false);
         if (!IsCurrent(session)) return;
 
-        if (probe.Kind == ProbeKind.Unknown) return;
+        if (probe.Kind == ProbeKind.Unknown)
+        {
+            // Re-enqueue as Deleted so the retry resolves to deleted or upserted, whichever the
+            // file's state is once the lock is released.
+            ScheduleRetry(path, session, FsEventKind.Deleted);
+            return;
+        }
+        ClearRetry(path);
         if (probe.Kind == ProbeKind.Missing)
         {
             await ApplyMissingAsync(path, session).ConfigureAwait(false);
             return;
         }
         await ApplyUpsertAsync(path, UpsertHint.Auto, probe, session).ConfigureAwait(false);
+    }
+
+    // ================================================================== lock-conflict retries
+
+    /// <summary>
+    /// A probe could not decide (the file was locked / inaccessible after all IO retries). Keep the
+    /// intent and re-enqueue the path after a short backoff (250 / 600 / 1200 ms, at most 3 times)
+    /// as long as this watcher session is still alive. Without this, a transient lock silently
+    /// dropped the only notification for a change.
+    /// </summary>
+    private void ScheduleRetry(string path, int session, FsEventKind kind)
+    {
+        string key;
+        int delayMs;
+        lock (_gate)
+        {
+            if (_disposed || session != _session) return;
+            key = SafePathKey(path);
+            if (key.Length == 0) return;
+
+            _retryCounts.TryGetValue(key, out var retryCount);
+            if (retryCount >= MaxRetryAttempts)
+            {
+                _retryCounts.Remove(key);
+                HostLog.Warn($"Watcher gave up retrying locked path after {MaxRetryAttempts} attempts: {path}");
+                return;
+            }
+            delayMs = RetryDelaysMs[retryCount];
+            _retryCounts[key] = retryCount + 1;
+        }
+
+        _ = RetryAfterDelayAsync(path, kind, session, delayMs);
+    }
+
+    private async Task RetryAfterDelayAsync(string path, FsEventKind kind, int session, int delayMs)
+    {
+        try
+        {
+            await Task.Delay(delayMs).ConfigureAwait(false);
+        }
+        catch
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            // A root switch / stop / dispose invalidates the scheduled retry.
+            if (_disposed || session != _session || _root == null || _watcher == null) return;
+        }
+
+        try
+        {
+            Enqueue(session, kind, path);
+        }
+        catch (Exception ex)
+        {
+            HostLog.Warn("Watcher retry enqueue failed: " + ex.Message);
+        }
+    }
+
+    /// <summary>Clear the retry counter for a path once a probe produced a definitive state.</summary>
+    private void ClearRetry(string path)
+    {
+        var key = SafePathKey(path);
+        if (key.Length == 0) return;
+        lock (_gate)
+        {
+            if (_retryCounts.Count > 0) _retryCounts.Remove(key);
+        }
     }
 
     private Task ApplyUpsertAsync(string path, UpsertHint hint, ProbeResult probe, int session)
@@ -955,6 +1253,13 @@ public sealed class WatcherService : IDisposable
     private static bool IsTempPath(string path)
     {
         return FsUtil.IsTempName(LeafName(path));
+    }
+
+    /// <summary>True for temp-named paths, ignored build/cache directories and paths outside the root.</summary>
+    private static bool IsIgnoredOrTempPath(string root, string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return true;
+        return IsTempPath(path) || FsUtil.IsInIgnoredDirectory(root, path);
     }
 
     private static bool IsVisibleRealPath(string root, string path)

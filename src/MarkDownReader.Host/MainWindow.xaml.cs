@@ -947,6 +947,128 @@ public partial class MainWindow : Window, IHostActions
         }
     }
 
+    public async Task<object> SaveExportFileAsync(
+        string? defaultName,
+        string? defaultDir,
+        string? filter,
+        string? defaultExt,
+        string? content,
+        string? base64Content)
+    {
+        var safeName = string.IsNullOrWhiteSpace(defaultName) ? "export" : Path.GetFileName(defaultName.Trim());
+        foreach (var ch in Path.GetInvalidFileNameChars()) safeName = safeName.Replace(ch, '_');
+        if (string.IsNullOrWhiteSpace(safeName)) safeName = "export";
+
+        var ext = (defaultExt ?? string.Empty).Trim();
+        if (ext.Length > 0 && !ext.StartsWith('.')) ext = "." + ext;
+        if (ext.Length > 0 && !safeName.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+        {
+            safeName += ext;
+        }
+
+        string? initialDirectory = null;
+        if (!string.IsNullOrWhiteSpace(defaultDir))
+        {
+            try
+            {
+                var candidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(defaultDir.Trim()));
+                if (Directory.Exists(candidate)) initialDirectory = candidate;
+            }
+            catch
+            {
+                // ignore an unusable defaultDir
+            }
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出文件",
+            Filter = string.IsNullOrWhiteSpace(filter) ? "所有文件 (*.*)|*.*" : filter,
+            DefaultExt = ext,
+            AddExtension = ext.Length > 0,
+            OverwritePrompt = true,
+            FileName = safeName,
+            InitialDirectory = initialDirectory ?? string.Empty,
+            RestoreDirectory = true,
+        };
+
+        bool? accepted;
+        try
+        {
+            accepted = dialog.ShowDialog(this);
+        }
+        catch (Exception ex)
+        {
+            throw new BridgeException("EXPORT_FAILED", "打开保存对话框失败：" + ex.Message, ex);
+        }
+
+        if (accepted != true) return new { Cancelled = true };
+
+        string target;
+        try
+        {
+            target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dialog.FileName));
+            if (ext.Length > 0 && !Path.HasExtension(target)) target += ext;
+        }
+        catch (Exception ex)
+        {
+            throw new BridgeException("EXPORT_FAILED", "保存路径无效：" + ex.Message, ex);
+        }
+
+        var directory = Path.GetDirectoryName(target);
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+        {
+            throw new BridgeException("EXPORT_FAILED", "保存位置不存在，无法导出文件。");
+        }
+
+        try
+        {
+            // Only the dialog stays on the UI thread; decoding and the atomic disk write run on
+            // the thread pool so exporting a large file never blocks the window.
+            var bytesWritten = await Task.Run(() =>
+            {
+                byte[] bytes;
+                if (!string.IsNullOrEmpty(base64Content))
+                {
+                    bytes = Convert.FromBase64String(base64Content);
+                }
+                else
+                {
+                    bytes = System.Text.Encoding.UTF8.GetBytes(content ?? string.Empty);
+                }
+
+                // The temp name ends in ".tmp" so WatcherService ignores it while it exists.
+                var tempPath = $"{target}.{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    File.WriteAllBytes(tempPath, bytes);
+                    File.Move(tempPath, target, overwrite: true);
+                    tempPath = string.Empty;
+                }
+                finally
+                {
+                    if (!string.IsNullOrEmpty(tempPath))
+                    {
+                        try { File.Delete(tempPath); } catch { /* best effort temp cleanup */ }
+                    }
+                }
+                return bytes.Length;
+            }).ConfigureAwait(true);
+
+            HostLog.Info($"Exported file: {target} ({bytesWritten} bytes)");
+            return new { Saved = true, Path = target };
+        }
+        catch (FormatException ex)
+        {
+            throw new BridgeException("EXPORT_FAILED", "导出数据格式无效：" + ex.Message, ex);
+        }
+        catch (Exception ex)
+        {
+            HostLog.Error("SaveExportFile failed.", ex);
+            throw new BridgeException("EXPORT_FAILED", "保存导出文件失败：" + ex.Message, ex);
+        }
+    }
+
     public void ConfirmClose()
     {
         _allowClose = true;

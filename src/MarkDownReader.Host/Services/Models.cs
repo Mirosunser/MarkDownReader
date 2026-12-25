@@ -50,6 +50,14 @@ public sealed class WriteFileResult
     public required string Eol { get; init; }
 }
 
+/// <summary>Result of fs.statFile: lightweight metadata only (no content read, no hash).</summary>
+public sealed class StatFileResult
+{
+    public bool Exists { get; init; }
+    public long? Size { get; init; }
+    public long? MtimeMs { get; init; }
+}
+
 public sealed class CreateResult
 {
     public required string Path { get; init; }

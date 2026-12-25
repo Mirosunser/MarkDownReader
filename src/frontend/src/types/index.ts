@@ -6,7 +6,7 @@ export type DefaultViewMode = 'read' | 'split' | 'source';
 export type FontFamilyUi = 'default' | 'yahei' | 'dengxian' | 'pingfang' | 'system';
 export type FontFamilyMono = 'default' | 'cascadia' | 'consolas' | 'jetbrains';
 export type SettingsCategory = 'appearance' | 'glass' | 'background' | 'typography' | 'reading' | 'motion';
-export type ViewMode = 'reader' | 'split' | 'source';
+export type ViewMode = 'reader' | 'split' | 'source' | 'mindmap';
 export type Encoding = 'utf8' | 'utf8-bom' | 'gbk';
 export type Eol = 'LF' | 'CRLF';
 export type SidebarTab = 'files' | 'search';
@@ -235,7 +235,7 @@ export interface PersistedStateV1 {
   version: 1;
   roots: string[];
   currentRoot: string | null;
-  tabs: Array<{ path: string; rootPath: string }>;
+  tabs: Array<{ id?: string; path: string; rootPath: string }>;
   activeTabByRoot: Record<string, string>;
   theme: Theme;
   glassEnabled: boolean;

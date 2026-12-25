@@ -38,9 +38,23 @@ export function WindowTitleBar() {
     if (event.button !== 0) return;
     const target = event.target as Element | null;
     if (target?.closest('button, a, input, [data-no-drag="true"]')) return;
-    if (event.detail === 1) {
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let started = false;
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    const onMove = (moveEvent: MouseEvent) => {
+      if (started) return;
+      if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 4) return;
+      started = true;
+      cleanup();
       void invoke('window.startDrag').catch(() => {});
-    }
+    };
+    const onUp = () => cleanup();
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
   }
 
   function handleDoubleClick(event: React.MouseEvent<HTMLDivElement>) {

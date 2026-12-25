@@ -53,6 +53,18 @@ const PERSIST_DEBOUNCE = 450;
 let toastSequence = 0;
 let persistTimer: number | null = null;
 let lastPersistSignature = '';
+let tabSequence = 0;
+let reconciling = false;
+
+/**
+ * Tab identity is deliberately independent from its path. Renaming a file must
+ * not change which tab (and undo/selection state) points at it; opening a new
+ * file with the old path then naturally creates a separate tab.
+ */
+function newTabId(): string {
+  tabSequence += 1;
+  return `tab-${Date.now().toString(36)}-${tabSequence.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 export interface OpenFileOptions {
   rootPath?: string;
@@ -151,6 +163,7 @@ export interface AppStore {
   showToast: (message: string, type?: ToastMessage['type']) => void;
   dismissToast: (id: number) => void;
   handleFsChanged: (payload: FsChangedPayload) => Promise<void>;
+  reconcileActiveTab: () => Promise<void>;
   handleOpenPaths: (paths: string[]) => Promise<void>;
   handleRenameResult: (oldPath: string, newPath: string, isDirectory: boolean) => Promise<void>;
   handleDeleteResult: (path: string, isDirectory: boolean) => Promise<void>;
@@ -208,13 +221,13 @@ function isTheme(value: unknown): value is Theme {
 }
 
 function isViewMode(value: unknown): value is ViewMode {
-  return value === 'reader' || value === 'split' || value === 'source';
+  return value === 'reader' || value === 'split' || value === 'source' || value === 'mindmap';
 }
 
-function makeTab(rootPath: string, data: ReadFileResult): Tab {
+function makeTab(rootPath: string, data: ReadFileResult, id?: string): Tab {
   const path = normalizePath(data.path);
   return {
-    id: `tab-${pathKey(path)}`,
+    id: id || newTabId(),
     path,
     rootPath: normalizePath(rootPath),
     name: basename(path),
@@ -272,7 +285,7 @@ function buildPersisted(state: AppStore): PersistedStateV1 {
     version: 1,
     roots: state.roots,
     currentRoot: state.currentRoot,
-    tabs: state.tabs.map((tab) => ({ path: tab.path, rootPath: tab.rootPath })),
+    tabs: state.tabs.map((tab) => ({ id: tab.id, path: tab.path, rootPath: tab.rootPath })),
     activeTabByRoot: state.activeTabByRoot,
     theme: state.theme,
     glassEnabled: state.glassEnabled,
@@ -448,6 +461,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       if (!currentRoot) currentRoot = roots[0] ?? null;
 
       const tabs: Tab[] = [];
+      const restoredTabIds = new Set<string>();
       if (Array.isArray(raw.tabs)) {
         for (const entry of raw.tabs) {
           if (!entry || typeof entry.path !== 'string') continue;
@@ -465,7 +479,13 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           if (!isSubPath(rootPath, path)) continue;
           try {
             const data = await invoke<ReadFileResult>('fs.readFile', { path });
-            tabs.push(makeTab(rootPath, data));
+            const restoredId =
+              typeof entry.id === 'string' && entry.id && !restoredTabIds.has(entry.id)
+                ? entry.id
+                : undefined;
+            const tab = makeTab(rootPath, data, restoredId);
+            restoredTabIds.add(tab.id);
+            tabs.push(tab);
           } catch {
             // Persisted tab no longer exists or is unreadable; silently skip it.
           }
@@ -479,8 +499,14 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         const key = pathKey(root);
         const wanted = rawActive[key];
         const rootTabs = tabs.filter((tab) => pathKey(tab.rootPath) === key);
-        if (typeof wanted === 'string' && rootTabs.some((tab) => tab.id === wanted)) {
-          activeTabByRoot[key] = wanted;
+        const wantedTab =
+          typeof wanted === 'string'
+            ? (rootTabs.find((tab) => tab.id === wanted) ??
+              // One-time migration from the old pathKey-derived tab.id scheme.
+              rootTabs.find((tab) => `tab-${pathKey(tab.path)}` === wanted))
+            : undefined;
+        if (wantedTab) {
+          activeTabByRoot[key] = wantedTab.id;
         } else if (rootTabs.length > 0) {
           activeTabByRoot[key] = rootTabs[0].id;
         }
@@ -735,6 +761,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         pushToast(`监听目录失败：${errorText(error)}`, 'error');
       });
     }
+    void get().reconcileActiveTab();
   },
 
   async switchRoot(root) {
@@ -754,6 +781,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       diffOpen: false,
       diffOverride: null,
     }));
+    void get().reconcileActiveTab();
     try {
       await invoke('watcher.watchRoot', { rootPath: normalized });
     } catch (error) {
@@ -1249,6 +1277,49 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }));
   },
 
+  /**
+   * Low-cost foreground reconciliation for issue #1: compare one active file's
+   * size/mtime via fs.statFile (no content read/hash) and let reloadExternalTab
+   * do the exact SHA-256 decision. This is only a fallback for rare dropped FSW
+   * events; the normal hot-reload path remains event-driven.
+   */
+  async reconcileActiveTab() {
+    if (reconciling) return;
+    const state = get();
+    if (!state.appearance.autoReloadExternal) return;
+    const active = selectActiveTab(state);
+    if (!active) return;
+    const tabId = active.id;
+    const initialPath = active.path;
+    reconciling = true;
+    try {
+      let stat: { exists?: boolean; size?: number; mtimeMs?: number } | null = null;
+      try {
+        stat = await invoke<{ exists?: boolean; size?: number; mtimeMs?: number }>('fs.statFile', {
+          path: initialPath,
+        });
+      } catch {
+        // Access-denied/transient stat failure must never mark an open tab missing.
+        return;
+      }
+      if (!get().appearance.autoReloadExternal) return;
+      const current = get().tabs.find((tab) => tab.id === tabId);
+      if (!current || pathKey(current.path) !== pathKey(initialPath)) return;
+      if (!stat || stat.exists === false) {
+        if (!current.missing) markTabMissing(tabId, '文件已从磁盘删除或移动。');
+        return;
+      }
+      const sizeChanged = typeof stat.size === 'number' && stat.size !== current.size;
+      const mtimeChanged =
+        typeof stat.mtimeMs === 'number' && Math.abs(stat.mtimeMs - current.mtimeMs) >= 1;
+      if (current.missing || sizeChanged || mtimeChanged) {
+        await reloadExternalTab(tabId);
+      }
+    } finally {
+      reconciling = false;
+    }
+  },
+
   async handleFsChanged(payload) {
     if (!payload || typeof payload.path !== 'string') return;
     get().bumpTree();
@@ -1266,13 +1337,27 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }
     if (kind === 'renamed' && payload.oldPath) {
       const oldPath = normalizePath(payload.oldPath);
-      const affected = get()
-        .tabs.filter((tab) =>
-          payload.isDirectory ? isSubPath(oldPath, tab.path) : pathKey(tab.path) === pathKey(oldPath),
+      const beforeRename = get().tabs;
+      const sourceIds = new Set(
+        beforeRename
+          .filter((tab) =>
+            payload.isDirectory ? isSubPath(oldPath, tab.path) : pathKey(tab.path) === pathKey(oldPath),
+          )
+          .map((tab) => tab.id),
+      );
+      // A rename can overwrite a different already-open file (atomic-replace
+      // writes, or a real rename onto an open target). Those target tabs must be
+      // reloaded too; exclude tabs migrated from oldPath so each is handled once.
+      const overwrittenTargetIds = beforeRename
+        .filter(
+          (tab) =>
+            !sourceIds.has(tab.id) &&
+            (payload.isDirectory ? isSubPath(path, tab.path) : pathKey(tab.path) === pathKey(path)),
         )
         .map((tab) => tab.id);
       await get().handleRenameResult(oldPath, path, Boolean(payload.isDirectory));
-      for (const id of affected) await reloadExternalTab(id);
+      for (const id of sourceIds) await reloadExternalTab(id);
+      for (const id of overwrittenTargetIds) await reloadExternalTab(id);
       return;
     }
     if (kind === 'deleted' || payload.exists === false) {
@@ -1411,12 +1496,18 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         currentRoot !== null &&
         !roots.some((root) => pathKey(root) === pathKey(currentRoot as string));
       if (activeRemoved) {
+        const affectedRootKeys = new Set<string>();
         for (const tab of removed) {
           const rootKey = pathKey(tab.rootPath);
-          if (activeTabByRoot[rootKey] === tab.id) delete activeTabByRoot[rootKey];
+          if (activeTabByRoot[rootKey] === tab.id) {
+            affectedRootKeys.add(rootKey);
+            delete activeTabByRoot[rootKey];
+          }
         }
         // Pick a remaining tab for roots that still have tabs after deletion.
-        for (const rootKey of Object.keys(activeTabByRoot)) {
+        // Iterate the recorded keys: the deleted keys are no longer present in
+        // Object.keys(activeTabByRoot) at this point.
+        for (const rootKey of affectedRootKeys) {
           if (activeTabByRoot[rootKey]) continue;
           const rootTabs = tabs.filter((tab) => pathKey(tab.rootPath) === rootKey);
           if (rootTabs.length > 0) activeTabByRoot[rootKey] = rootTabs[0].id;

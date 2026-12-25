@@ -18,6 +18,7 @@ import {
   FolderOpen,
   FolderPlus,
   GitCompare,
+  GitFork,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -51,6 +52,7 @@ const MODES: Array<{ mode: ViewMode; label: string; title: string }> = [
   { mode: 'reader', label: '阅读', title: '阅读模式 (Ctrl+E 切换)' },
   { mode: 'split', label: '分屏', title: '分屏实时预览 (Ctrl+E 切换)' },
   { mode: 'source', label: '源码', title: 'CodeMirror 源码编辑 (Ctrl+E 切换)' },
+  { mode: 'mindmap', label: '导图', title: '幕布大纲与思维导图 (Ctrl+E 切换)' },
 ];
 
 const THEMES: Array<{ theme: Theme; label: string; icon: typeof Sun }> = [
@@ -224,28 +226,6 @@ export function TopBar({ onRequestCloseTab, onRequestRemoveRoot, onExportPdf }: 
         >
           {sidebarOpen ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
         </button>
-        <div className="brand" title="MarkDownReader · 离线 Markdown 阅读器">
-          <div className="brand-mark">
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 12 12"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path d="M1 11V3L6 8L11 3V11" />
-            </svg>
-          </div>
-          <div className="brand-text">
-            <span className="eyebrow brand-eyebrow">LAB GLASS</span>
-            <span className="brand-name">MarkDownReader</span>
-          </div>
-        </div>
         <div className="root-controls">
           <button
             type="button"
@@ -350,6 +330,7 @@ export function TopBar({ onRequestCloseTab, onRequestRemoveRoot, onExportPdf }: 
               {item.mode === 'reader' && <BookOpen size={15} />}
               {item.mode === 'split' && <Columns2 size={15} />}
               {item.mode === 'source' && <CodeXml size={15} />}
+              {item.mode === 'mindmap' && <GitFork size={15} />}
               <span>{item.label}</span>
             </button>
           ))}

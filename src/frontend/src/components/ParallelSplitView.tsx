@@ -295,6 +295,7 @@ export function ParallelSplitView() {
   const textareaMapRef = useRef<Map<number, HTMLTextAreaElement>>(new Map());
   const selfContentRef = useRef<string | null>(null);
   const [activeEdit, setActiveEdit] = useState<ActiveRowEdit | null>(null);
+  const activeEditRef = useRef<ActiveRowEdit | null>(null);
   const [hoveredRow, setHoveredRow] = useState<number | null>(null);
   const [mermaid, setMermaid] = useState<{ svg: string; source: string } | null>(null);
   const [splitPct, setSplitPct] = useState<number>(48);
@@ -305,6 +306,10 @@ export function ParallelSplitView() {
   const pendingFocusLineRef = useRef<number | null>(null);
 
   const openLink = useMarkdownLinks(tab, scrollRef);
+  const updateActiveEdit = useCallback((next: ActiveRowEdit | null) => {
+    activeEditRef.current = next;
+    setActiveEdit(next);
+  }, []);
 
   // Refresh the parsed block structure whenever the tab changes, when an
   // external change arrives, or when no row is actively being edited.
@@ -312,7 +317,7 @@ export function ParallelSplitView() {
     if (!tab) return;
     if (baseSnapshot.tabId !== tab.id) {
       selfContentRef.current = null;
-      setActiveEdit(null);
+      updateActiveEdit(null);
       setBaseSnapshot({ tabId: tab.id, content: tab.content });
       return;
     }
@@ -322,12 +327,12 @@ export function ParallelSplitView() {
     }
     if (activeEdit && selfContentRef.current !== tab.content) {
       // External Agent reload / revert arrived: drop active edit and re-parse cleanly.
-      setActiveEdit(null);
+      updateActiveEdit(null);
     }
     if (baseSnapshot.content !== tab.content) {
       setBaseSnapshot({ tabId: tab.id, content: tab.content });
     }
-  }, [tab?.id, tab?.content, activeEdit, baseSnapshot.tabId, baseSnapshot.content]);
+  }, [tab?.id, tab?.content, activeEdit, baseSnapshot.tabId, baseSnapshot.content, updateActiveEdit]);
 
   const parsed = useMemo(
     () => renderMarkdownBlocks(baseSnapshot.content, { filePath: tab?.path }),
@@ -419,51 +424,52 @@ export function ParallelSplitView() {
 
   const handleRowFocus = useCallback((rowIndex: number, block: RenderedBlock) => {
     if (block.readonly) return;
-    setActiveEdit((prev) => {
-      if (prev && prev.rowIndex === rowIndex) return prev;
-      return {
-        rowIndex,
-        startLine: block.startLine,
-        endLine: block.endLine,
-        draft: block.source,
-      };
+    const prev = activeEditRef.current;
+    if (prev && prev.rowIndex === rowIndex) return;
+    updateActiveEdit({
+      rowIndex,
+      startLine: block.startLine,
+      endLine: block.endLine,
+      draft: block.source,
     });
-  }, []);
+  }, [updateActiveEdit]);
 
   const handleRowChange = useCallback(
     (rowIndex: number, block: RenderedBlock, nextDraft: string) => {
       const currentTab = selectActiveTab(useAppStore.getState());
       if (!currentTab) return;
 
-      setActiveEdit((prev) => {
-        const startLine = prev && prev.rowIndex === rowIndex ? prev.startLine : block.startLine;
-        const endLine = prev && prev.rowIndex === rowIndex ? prev.endLine : block.endLine;
-        const result = replaceLineSlice(currentTab.content, startLine, endLine, nextDraft);
-        if (result.ok) {
-          selfContentRef.current = result.content;
-          setTabContent(currentTab.id, result.content);
-        }
-        const normalizedDraft = nextDraft.replace(/\r\n?/g, '\n');
-        const nextLineCount = normalizedDraft.length === 0 ? 1 : normalizedDraft.split('\n').length;
-        return {
-          rowIndex,
-          startLine,
-          endLine: startLine + nextLineCount,
-          draft: nextDraft,
-        };
+      const prev = activeEditRef.current;
+      const startLine = prev && prev.rowIndex === rowIndex ? prev.startLine : block.startLine;
+      const endLine = prev && prev.rowIndex === rowIndex ? prev.endLine : block.endLine;
+      const result = replaceLineSlice(currentTab.content, startLine, endLine, nextDraft);
+      if (result.ok) {
+        selfContentRef.current = result.content;
+        // Side effects stay outside the React state updater; writtenLineCount
+        // reflects trailing-empty-line normalization from replaceLineSlice.
+        setTabContent(currentTab.id, result.content);
+      }
+      const writtenLineCount = result.ok
+        ? (result.writtenLineCount ?? Math.max(1, nextDraft.replace(/\r\n?/g, '\n').split('\n').length))
+        : Math.max(1, endLine - startLine);
+      updateActiveEdit({
+        rowIndex,
+        startLine,
+        endLine: startLine + writtenLineCount,
+        draft: nextDraft,
       });
     },
-    [setTabContent],
+    [setTabContent, updateActiveEdit],
   );
 
   const handleRowBlur = useCallback(() => {
-    setActiveEdit(null);
+    updateActiveEdit(null);
     const currentTab = selectActiveTab(useAppStore.getState());
     if (currentTab) {
       selfContentRef.current = null;
       setBaseSnapshot({ tabId: currentTab.id, content: currentTab.content });
     }
-  }, []);
+  }, [updateActiveEdit]);
 
   const handleInsertBelow = useCallback(
     (rowIndex: number, block: RenderedBlock) => {
@@ -480,12 +486,12 @@ export function ParallelSplitView() {
       if (result.ok) {
         selfContentRef.current = null;
         pendingFocusLineRef.current = curEnd + 1;
-        setActiveEdit(null);
+        updateActiveEdit(null);
         setTabContent(currentTab.id, result.content);
         setBaseSnapshot({ tabId: currentTab.id, content: result.content });
       }
     },
-    [activeEdit, setTabContent],
+    [activeEdit, setTabContent, updateActiveEdit],
   );
 
   const handleAppendBlock = useCallback(() => {
@@ -497,10 +503,10 @@ export function ParallelSplitView() {
     const newLineIndex = nextContent.split('\n').length - 2;
     selfContentRef.current = null;
     pendingFocusLineRef.current = Math.max(0, newLineIndex);
-    setActiveEdit(null);
+    updateActiveEdit(null);
     setTabContent(currentTab.id, nextContent);
     setBaseSnapshot({ tabId: currentTab.id, content: nextContent });
-  }, [setTabContent]);
+  }, [setTabContent, updateActiveEdit]);
 
   const handleToggleCheckbox = useCallback(
     (startLine: number, endLine: number, occurrence: number) => {
@@ -509,12 +515,12 @@ export function ParallelSplitView() {
       const result = toggleTaskCheckboxAt(currentTab.content, startLine, endLine, occurrence);
       if (result.ok) {
         selfContentRef.current = null;
-        setActiveEdit(null);
+        updateActiveEdit(null);
         setTabContent(currentTab.id, result.content);
         setBaseSnapshot({ tabId: currentTab.id, content: result.content });
       }
     },
-    [setTabContent],
+    [setTabContent, updateActiveEdit],
   );
 
   const startResizeSplit = useCallback((event: React.MouseEvent<HTMLDivElement>) => {

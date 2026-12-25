@@ -138,6 +138,15 @@ public sealed class WorkspacePolicy
         return false;
     }
 
+    private bool IsAllowedBaseLocked(string full)
+    {
+        foreach (var root in _roots)
+        {
+            if (root.Equals(full, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return _activeDir != null && _activeDir.Equals(full, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Lexical scope check (normalizes the candidate path).</summary>
     public bool IsWithinAllowedScope(string path)
     {
@@ -150,7 +159,10 @@ public sealed class WorkspacePolicy
 
     /// <summary>
     /// Normalize and authorize a path for an fs.* operation. Throws BridgeException when the
-    /// path is malformed or outside the opened roots / active file directory.
+    /// path is malformed or outside the opened roots / active file directory. Besides the
+    /// lexical check, the real target must stay inside the allowed scope: symlinks / junctions
+    /// are resolved component by component, and a target that does not exist yet is checked
+    /// through its nearest existing ancestor (see <see cref="IsAllowedResolved"/>).
     /// </summary>
     public string EnsureAllowed(string? path)
     {
@@ -179,7 +191,7 @@ public sealed class WorkspacePolicy
 
         lock (_gate)
         {
-            if (!IsAllowedLocked(full))
+            if (!IsAllowedLocked(full) || !IsAllowedRealLocked(full))
             {
                 throw new BridgeException("FORBIDDEN", "该路径不在已打开的工作区范围内，已拒绝访问。");
             }
@@ -188,9 +200,78 @@ public sealed class WorkspacePolicy
     }
 
     /// <summary>
+    /// Resolve the real path used for authorization. Existing targets resolve through every
+    /// symlink / junction; not-yet-existing targets resolve their nearest existing ancestor and
+    /// keep the remaining suffix. NTFS alternate data streams ("file:stream") resolve the file
+    /// they are attached to, so a stream suffix cannot hide a link that points outside. Returns
+    /// null when the path cannot be resolved.
+    /// </summary>
+    private static string? TryResolveRealPath(string full)
+    {
+        try
+        {
+            // "file:stream": resolve the file before the colon and keep the stream suffix for the
+            // scope comparison. Without this a stream path would look like a not-yet-existing
+            // path and skip the real-target check.
+            var rootLength = Path.GetPathRoot(full)?.Length ?? 0;
+            var streamIndex = full.IndexOf(':', rootLength);
+            if (streamIndex >= 0)
+            {
+                var realBase = FsUtil.ResolveFinalPath(full.Substring(0, streamIndex));
+                return realBase + full.Substring(streamIndex);
+            }
+            return FsUtil.ResolveFinalPath(full);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Real-target scope check (the lexical check is done by the callers).</summary>
+    private bool IsAllowedResolvedLocked(string full)
+    {
+        var real = TryResolveRealPath(full);
+        if (real == null) return false;
+
+        if (IsAllowedLocked(real)) return true;
+
+        // A root (or the active directory) may itself be a symlink/junction.
+        foreach (var root in _roots)
+        {
+            var realRoot = TryResolveRealPath(root);
+            if (realRoot != null && FsUtil.IsSameOrInside(realRoot, real)) return true;
+        }
+        if (_activeDir != null)
+        {
+            var realActive = TryResolveRealPath(_activeDir) ?? _activeDir;
+            if (FsUtil.IsSameOrInside(realActive, real)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Full real-path check: the target itself AND its parent directory must resolve inside the
+    /// allowed scope. The parent matters because writes create their temp file next to the target
+    /// and rename / delete of a reparse point acts on the link entry in its parent directory; a
+    /// path that goes through a junction to the outside and then back in via another link must not
+    /// be authorized. A base path itself (a root or the active directory) is checked as a target
+    /// only, since its parent is intentionally outside the scope.
+    /// </summary>
+    private bool IsAllowedRealLocked(string full)
+    {
+        if (!IsAllowedResolvedLocked(full)) return false;
+        if (IsAllowedBaseLocked(full)) return true;
+
+        string? parent;
+        try { parent = Path.GetDirectoryName(full); }
+        catch { return false; }
+        if (string.IsNullOrEmpty(parent)) return false;
+        return IsAllowedResolvedLocked(parent);
+    }
+
+    /// <summary>
     /// Scope check for local media: the lexical path must be allowed AND, after resolving
     /// symlinks / junctions component by component, the real target must still be inside an
-    /// allowed root (or a root's own resolved target).
+    /// allowed root (or a root's own resolved target). The parent directory's real path must be
+    /// allowed as well, so that link operations cannot act on an entry outside the workspace.
     /// </summary>
     public bool IsAllowedResolved(string? absolutePath)
     {
@@ -199,29 +280,7 @@ public sealed class WorkspacePolicy
         lock (_gate)
         {
             if (!IsAllowedLocked(full)) return false;
-
-            string real;
-            try { real = FsUtil.ResolveFinalPath(full); }
-            catch { return false; }
-
-            if (IsAllowedLocked(real)) return true;
-
-            // A root (or the active directory) may itself be a symlink/junction.
-            foreach (var root in _roots)
-            {
-                string realRoot;
-                try { realRoot = FsUtil.ResolveFinalPath(root); }
-                catch { continue; }
-                if (FsUtil.IsSameOrInside(realRoot, real)) return true;
-            }
-            if (_activeDir != null)
-            {
-                string realActive;
-                try { realActive = FsUtil.ResolveFinalPath(_activeDir); }
-                catch { realActive = _activeDir; }
-                if (FsUtil.IsSameOrInside(realActive, real)) return true;
-            }
-            return false;
+            return IsAllowedRealLocked(full);
         }
     }
 

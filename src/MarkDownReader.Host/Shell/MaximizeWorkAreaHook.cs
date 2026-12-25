@@ -51,7 +51,6 @@ public static class MaximizeWorkAreaHook
                     info.MaxPosition.Y = Math.Abs(work.Top - screen.Top);
                     info.MaxSize.X = Math.Abs(work.Right - work.Left);
                     info.MaxSize.Y = Math.Abs(work.Bottom - work.Top);
-                    info.MaxTrackSize = info.MaxSize;
                     Marshal.StructureToPtr(info, lParam, true);
                     handled = true;
                 }

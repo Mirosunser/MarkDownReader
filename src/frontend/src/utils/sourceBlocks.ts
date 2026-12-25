@@ -7,6 +7,8 @@
 export interface ReplaceSliceResult {
   ok: boolean;
   content: string;
+  /** Number of actual source lines written by a successful replacement. */
+  writtenLineCount?: number;
   reason?: 'stale' | 'invalid-range';
 }
 
@@ -81,7 +83,11 @@ export function replaceLineSlice(
     ...replacementLines,
     ...lines.slice(clampedEnd),
   ];
-  return { ok: true, content: joinLines(nextLines, hadTrailingNewline) };
+  return {
+    ok: true,
+    content: joinLines(nextLines, hadTrailingNewline),
+    writtenLineCount: replacementLines.length,
+  };
 }
 
 const TASK_ITEM_RE = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])/;

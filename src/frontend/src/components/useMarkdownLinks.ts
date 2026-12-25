@@ -42,9 +42,11 @@ export function useMarkdownLinks(
         return;
       }
 
-      // Windows drive paths (C:\...) are local; other schemes are not supported in-app.
-      const isDrivePath = /^[A-Za-z]:[\\/]/.test(href);
-      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href) && !isDrivePath) {
+      // markdown-it percent-encodes backslashes in Windows paths (%5C). Decode
+      // before scheme detection so C:%5Cpath is treated as a local drive path.
+      const decodedHref = safeDecode(href);
+      const isDrivePath = /^[A-Za-z]:[\\/]/.test(decodedHref);
+      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(decodedHref) && !isDrivePath) {
         showToast('不支持打开此链接协议', 'info');
         return;
       }

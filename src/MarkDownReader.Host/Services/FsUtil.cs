@@ -23,6 +23,7 @@ public static class FsUtil
     public static readonly HashSet<string> IgnoredDirNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "node_modules", "bin", "obj", "dist", ".vs",
+        ".next", ".nuxt", ".cache", ".turbo", "__pycache__", ".venv", "target",
     };
 
     public static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -117,9 +118,32 @@ public static class FsUtil
         return TextExtensions.Contains(Path.GetExtension(path));
     }
 
+    /// <summary>Leaf-name suffixes used by common atomic-save and editor temp files.</summary>
+    private static readonly string[] TempFileSuffixes =
+    {
+        ".tmp", ".part", ".partial", ".crdownload", ".swp", ".swo", "~", ".bak",
+    };
+
+    /// <summary>
+    /// True when the leaf name looks like a temporary / in-progress write: common atomic-save
+    /// suffixes (.tmp, .part, .partial, .crdownload, .swp, .swo, ~, .bak), a ".tmp." infix
+    /// (e.g. "doc.md.tmp.12345"), our own ".mdr-tmp-" names, or editor lock / owner-file
+    /// prefixes (".#", "~$"). The existing ".tmp" suffix behaviour is preserved, which also
+    /// covers every temp name this app writes itself (.mdr-{guid}.tmp, .mdr-rename-{guid}.tmp).
+    /// </summary>
     public static bool IsTempName(string name)
     {
-        return name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(name)) return false;
+
+        foreach (var suffix in TempFileSuffixes)
+        {
+            if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        if (name.Contains(".tmp.", StringComparison.OrdinalIgnoreCase)) return true;
+        if (name.Contains(".mdr-tmp-", StringComparison.OrdinalIgnoreCase)) return true;
+        if (name.StartsWith(".#", StringComparison.Ordinal)) return true;
+        if (name.StartsWith("~$", StringComparison.Ordinal)) return true;
+        return false;
     }
 
     /// <summary>True when the path is inside (or is) one of the always-ignored directories below root.</summary>

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
-import { BookOpen, LoaderCircle, X } from 'lucide-react';
+import { BookOpen, GitFork, LoaderCircle, X } from 'lucide-react';
 import { invoke } from './bridge/host';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
@@ -15,6 +15,11 @@ import { ConfirmDialog } from './components/Modal';
 import { BackgroundLayer } from './components/BackgroundLayer';
 import { SettingsView } from './components/SettingsView';
 import { WindowTitleBar } from './components/WindowTitleBar';
+
+const MindMapOutlinerView = lazy(() => import('./components/MindMapOutlinerView'));
+const NewMindMapModalLazy = lazy(() =>
+  import('./components/NewMindMapModal').then((m) => ({ default: m.NewMindMapModal })),
+);
 import {
   flushPersistedState,
   isTabDirty,
@@ -67,6 +72,7 @@ function App() {
   const dismissToast = useAppStore((state) => state.dismissToast);
   const hasRoot = useAppStore((state) => state.roots.length > 0);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [newMindMapOpen, setNewMindMapOpen] = useState(false);
   const closingRef = useRef(false);
 
   const dirty = isTabDirty(activeTab);
@@ -224,6 +230,31 @@ function App() {
     return () => window.removeEventListener('mdr:close-requested', listener);
   }, [handleCloseRequest]);
 
+  // Issue #1 fallback: when returning to the window, switching tabs/roots (store
+  // actions call reconcile directly), or while foreground-visible, do a cheap
+  // stat-only reconciliation. Hidden/minimized windows pause the timer.
+  useEffect(() => {
+    let disposed = false;
+    const reconcile = () => {
+      if (disposed || document.visibilityState !== 'visible') return;
+      void useAppStore.getState().reconcileActiveTab();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') reconcile();
+    };
+    window.addEventListener('focus', reconcile);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && document.hasFocus()) reconcile();
+    }, 2000);
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', reconcile);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.clearInterval(timer);
+    };
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
@@ -252,7 +283,14 @@ function App() {
       if (key === 'e' && !event.shiftKey) {
         event.preventDefault();
         event.stopPropagation();
-        const next = state.viewMode === 'reader' ? 'split' : state.viewMode === 'split' ? 'source' : 'reader';
+        const next =
+          state.viewMode === 'reader'
+            ? 'split'
+            : state.viewMode === 'split'
+              ? 'source'
+              : state.viewMode === 'source'
+                ? 'mindmap'
+                : 'reader';
         state.setViewMode(next);
         return;
       }
@@ -390,6 +428,20 @@ function App() {
     </div>
   );
 
+  const confirmLayer = confirm ? (
+    <ConfirmDialog
+      title={confirm.title}
+      message={confirm.message}
+      confirmLabel={confirm.confirmLabel}
+      danger={confirm.danger}
+      onConfirm={confirm.onConfirm}
+      onCancel={() => {
+        closingRef.current = false;
+        setConfirm(null);
+      }}
+    />
+  ) : null;
+
   if (settingsOpen) {
     return (
       <div className="app-shell settings-shell">
@@ -397,6 +449,7 @@ function App() {
         <WindowTitleBar />
         <SettingsView />
         {toastLayer}
+        {confirmLayer}
       </div>
     );
   }
@@ -429,18 +482,30 @@ function App() {
                 hasRoot={hasRoot}
                 onPickFolder={() => void useAppStore.getState().pickAndAddRoot()}
                 onQuickOpen={() => useAppStore.getState().setQuickOpenOpen(true)}
+                onNewMindMap={() => setNewMindMapOpen(true)}
               />
             ) : diffOpen ? (
               <DiffView />
             ) : viewMode === 'reader' ? (
               <ReaderView />
+            ) : viewMode === 'mindmap' ? (
+              <Suspense
+                fallback={
+                  <div className="boot-status" style={{ padding: '48px', justifyContent: 'center' }}>
+                    <LoaderCircle size={18} className="spin" />
+                    正在载入大纲与思维导图…
+                  </div>
+                }
+              >
+                <MindMapOutlinerView />
+              </Suspense>
             ) : (
               <EditorView />
             )}
           </div>
           {activeTab && !diffOpen && <UpdateBanner />}
         </main>
-        {outlineOpen && activeTab && !diffOpen && <OutlinePanel />}
+        {outlineOpen && activeTab && !diffOpen && viewMode !== 'mindmap' && <OutlinePanel />}
       </div>
       <StatusBar />
       <QuickOpenModal />
@@ -451,18 +516,11 @@ function App() {
         </div>
       )}
       {toastLayer}
-      {confirm && (
-        <ConfirmDialog
-          title={confirm.title}
-          message={confirm.message}
-          confirmLabel={confirm.confirmLabel}
-          danger={confirm.danger}
-          onConfirm={confirm.onConfirm}
-          onCancel={() => {
-            closingRef.current = false;
-            setConfirm(null);
-          }}
-        />
+      {confirmLayer}
+      {newMindMapOpen && (
+        <Suspense fallback={null}>
+          <NewMindMapModalLazy onClose={() => setNewMindMapOpen(false)} />
+        </Suspense>
       )}
     </div>
   );
@@ -472,10 +530,12 @@ function WelcomeScreen({
   hasRoot,
   onPickFolder,
   onQuickOpen,
+  onNewMindMap,
 }: {
   hasRoot: boolean;
   onPickFolder: () => void;
   onQuickOpen: () => void;
+  onNewMindMap: () => void;
 }) {
   return (
     <div className="welcome-screen">
@@ -494,9 +554,15 @@ function WelcomeScreen({
           选择文件夹
         </button>
         {hasRoot && (
-          <button type="button" className="btn btn-ghost" onClick={onQuickOpen}>
-            快速打开 (Ctrl+P)
-          </button>
+          <>
+            <button type="button" className="btn btn-ghost" onClick={onNewMindMap}>
+              <GitFork size={15} style={{ marginRight: '6px' }} />
+              新建思维导图
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={onQuickOpen}>
+              快速打开 (Ctrl+P)
+            </button>
+          </>
         )}
       </div>
       <div className="welcome-tips">
@@ -512,7 +578,7 @@ function WelcomeScreen({
             <kbd>Ctrl</kbd>
             <kbd>E</kbd>
           </span>
-          <span>阅读 / 分屏 / 源码</span>
+          <span>阅读 / 分屏 / 源码 / 导图</span>
         </div>
         <div>
           <span className="welcome-tip-keys">

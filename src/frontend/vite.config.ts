@@ -13,7 +13,7 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: false,
     target: 'es2022',
-    cssCodeSplit: false,
+    cssCodeSplit: true,
   },
   server: {
     host: '127.0.0.1',

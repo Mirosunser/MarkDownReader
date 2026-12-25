@@ -17,6 +17,8 @@
 Lab 实验室玻璃（可切换预设，旧版截图保留）：[夜间](docs/preview-night.png) / [日间](docs/preview-day.png) / [护眼](docs/preview-eyecare.png)。  
 更多实机截图：[自定义根目录玻璃下拉菜单](docs/preview-root-switcher.png)、[可折叠大纲](docs/preview-outline-collapsed.png)、[富文本与表格](docs/preview-night-rich.png)、[Alerts](docs/preview-night-alerts.png)、[KaTeX 与 Mermaid](docs/preview-night-math-mermaid.png)、[热重载提示](docs/preview-night-hot-reload.png)、[行内 Diff](docs/preview-night-diff.png)、[Aqua PDF 白纸导出第 1 页](docs/preview-pdf-aqua-page1.png)、[旧版 PDF 第 1 页](docs/preview-pdf-page1.png)、[第 2 页](docs/preview-pdf-page2.png)。
 
+**幕布大纲 / 思维导图实机预览**：[夜间独立导图](docs/preview-mindmap-night.png) · [双栏大纲 + 导图](docs/preview-mindmap-dual.png) · [日间](docs/preview-mindmap-day.png) · [护眼](docs/preview-mindmap-eyecare.png) · [新建导图模板](docs/preview-mindmap-new.png) · [导出格式菜单](docs/preview-mindmap-export.png) · [导图整页 PDF（真导出渲染）](docs/preview-mindmap-pdf.png)
+
 ## 功能
 
 - **多根目录工作区**：自定义玻璃下拉菜单展示收藏目录的完整路径，可切换、移除或添加根目录，并保留每个目录打开的标签；支持命令行参数和拖入文件夹/文件。
@@ -31,10 +33,13 @@ Lab 实验室玻璃（可切换预设，旧版截图保留）：[夜间](docs/pr
 - **全文搜索**：当前根目录下扫描 `.md` / `.markdown` / `.mdx` / `.txt`，跳过超过 5MB 的文件，返回行号与片段，最多 200 条；无权限与瞬时锁定的文件会自动跳过。
 - **离线 GFM 阅读**：CommonMark + GFM 表格、删除线、任务列表、自动链接、脚注、YAML Frontmatter 元信息卡片、GitHub Alerts、highlight.js 代码高亮与复制、KaTeX 数学公式、Mermaid 流程图/时序图等。
 - **Mermaid 放大查看**：点击图表或「放大」打开全屏弹窗，支持鼠标滚轮/按钮缩放、拖动平移、重置和源码查看；跟随亮/暗/护眼主题重绘。
+- **幕布大纲与交互式思维导图**：顶栏「导图」或 `Ctrl+E` 进入；幕布式大纲（Enter 同级、Tab/Shift+Tab 升降级、Shift+Enter 备注、Alt+↑↓ 排序、拖动圆点排序、点击圆点聚焦 + 面包屑）与贝塞尔连接思维导图（滚轮缩放、空白拖拽平移、自适应居中、节点折叠/计数徽标、Tab/Enter 新建并原位编辑、F2 编辑、Delete 删除、Ctrl+↑/↓ 折叠/展开、左右分布/向右逻辑）。大文档首次打开自动折叠深层分支，避免一屏过小。
+- **大纲 ↔ Markdown 双向同步（不丢内容块）**：Frontmatter、代码块、Mermaid、公式、表格、引用、段落等非大纲节点作为 raw 节点完整保留，默认「精简节点」隐藏、点「含内容块」可查看/编辑；有序列表、嵌套列表与列表内代码/引用/表格均按 Markdown 语义无损往返序列化。每次大纲编辑即时同步到当前标签，可在阅读 / 分屏 / 源码间切换查看。
+- **导图模板与导出**：顶栏「新建导图」提供空白 / 会议纪要 / 项目拆解 / 读书笔记四套模板；「导出」支持 PNG（2x）/ SVG / PDF / Markdown / OPML / JSON / 独立 HTML。导图 PDF 使用独立整图打印页（不打印当前画布裁切），Markdown 导出默认另存为 `*-outline.md` 避免覆盖源文件。
 - **阅读辅助**：右侧层级化大纲（H1–H6）——每个含子标题的条目可单独折叠/展开，顶栏提供全部折叠/展开按钮，并保持当前章节滚动高亮；本地相对图片安全加载；相对 Markdown 链接应用内互跳（含 `#anchor`）；外链仅允许 `http(s)` / `mailto` 交给系统浏览器。
 - **外观模式**：深色 Night（全新默认）/ 浅色 Day / 护眼 EyeCare / 跟随系统。切换后正文、玻璃、弹层、WPF 标题栏、Acrylic 与任务栏图标实时同步；`Ctrl++` / `Ctrl+-` / `Ctrl+0` 调整正文字号。
 - **任务栏图标同步**：程序图标与窗口标题栏品牌一致（圆角 M 标志）；`ApplicationIcon` 写入 exe，`Window.Icon` 随夜间/日间/护眼主题切换为对应配色（Night 青绿 / Day 矿物青 / EyeCare 橄榄绿）。
-- **CodeMirror 6 轻编辑**：默认阅读态，`Ctrl+E` 在阅读 / 分屏实时预览 / 源码模式间循环；行号、自动换行、查找/替换、Tab 缩进、Markdown 语法高亮；分屏双向比例滚动同步。
+- **CodeMirror 6 轻编辑**：默认阅读态，`Ctrl+E` 在阅读 / 分屏实时预览 / 源码模式 / 导图间循环；行号、自动换行、查找/替换、Tab 缩进、Markdown 语法高亮；分屏双向行号锚点插值同步（大块/代码/Mermaid/表格尽量对齐）。
 - **保真保存**：`Ctrl+S` 原子写入，保留原编码（UTF-8 / UTF-8 BOM / GBK）与换行符（LF / CRLF），不改动 YAML Frontmatter 或缩进；基础哈希冲突检测防止悄悄覆盖外部修改。
 - **外部改动热重载**：180ms 防抖 + 自写回抑制。干净标签自动重读并保留滚动位置，提示「文件已更新（+X / -Y）」；有未保存编辑时绝不覆盖，提供「查看 Diff / 用磁盘覆盖 / 保留我的编辑」。
 - **行级红绿 Diff**：基于 jsdiff `diffLines`，显示 `+X / -Y`、上下文折叠、上一处/下一处变更跳转、`退出 Diff`；顶栏 `Diff` 可随时查看本会话最近一次变化。
@@ -75,10 +80,11 @@ MarkDownReader/
             ├── App.tsx / main.tsx
             ├── bridge/host.ts          postMessage Promise 封装与事件
             ├── markdown/               renderer.ts / mermaidRunner.ts
-            ├── components/             TopBar、Sidebar、ReaderView、EditorView、DiffView、SettingsView、SettingsSlider、BackgroundLayer、…
+            ├── components/             TopBar、Sidebar、ReaderView、EditorView、DiffView、SettingsView、BackgroundLayer、MindMapOutlinerView、OutlinerEditor、MindMapCanvas、NewMindMapModal…
+            ├── outliner/               types / parser / serializer / treeOps / layout / exporter
             ├── data/appearance.ts       Aqua 默认值、8 套双色方案、字体、外观校验与 DOM 变量映射
             ├── state/useAppStore.ts    Zustand 状态、appearance 持久化、壁纸状态、热重载与冲突处理
-            ├── styles/                 theme.css / markdown.css / app.css / aqua.css / settings.css
+            ├── styles/                 theme.css / markdown.css / app.css / aqua.css / settings.css / mindmap.css
             ├── types/                  共享 TypeScript 类型
             └── utils/                  路径、DOM、Diff、剪贴板工具
 ```

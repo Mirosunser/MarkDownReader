@@ -23,6 +23,7 @@ public interface IHostActions
     string? PickWallpaperImage();
     string? PickWallpaperVideo();
     Task<object> ExportPdfAsync(string? defaultName, string? defaultDir);
+    Task<object> SaveExportFileAsync(string? defaultName, string? defaultDir, string? filter, string? defaultExt, string? content, string? base64Content);
     void ConfirmClose();
 }
 
@@ -352,6 +353,12 @@ public sealed class BridgeRouter : IDisposable
                 return await _files.ReadFileAsync(path, ct).ConfigureAwait(false);
             }
 
+            case "fs.statFile":
+            {
+                var path = p.RequireString("path");
+                return await _files.StatFileAsync(path, ct).ConfigureAwait(false);
+            }
+
             case "fs.writeFile":
             {
                 var path = p.RequireString("path");
@@ -434,6 +441,23 @@ public sealed class BridgeRouter : IDisposable
                 var defaultName = p.GetString("defaultName");
                 var defaultDir = p.GetString("defaultDir");
                 Task<object> operation = await _dispatcher.InvokeAsync(() => _actions.ExportPdfAsync(defaultName, defaultDir)).Task.ConfigureAwait(false);
+                return await operation.ConfigureAwait(false);
+            }
+
+            case "export.saveFile":
+            {
+                var defaultName = p.GetString("defaultName");
+                var defaultDir = p.GetString("defaultDir");
+                var filter = p.GetString("filter");
+                var defaultExt = p.GetString("defaultExt");
+                var content = p.GetString("content");
+                var base64Content = p.GetString("base64Content");
+                if (content is null && base64Content is null)
+                {
+                    throw new BridgeException("INVALID_PARAMS", "导出内容不能为空。");
+                }
+                Task<object> operation = await _dispatcher.InvokeAsync(() =>
+                    _actions.SaveExportFileAsync(defaultName, defaultDir, filter, defaultExt, content, base64Content)).Task.ConfigureAwait(false);
                 return await operation.ConfigureAwait(false);
             }
 

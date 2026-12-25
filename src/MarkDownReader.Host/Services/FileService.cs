@@ -117,10 +117,11 @@ public sealed class FileService
             try { attributes = File.GetAttributes(entry); }
             catch { continue; }
 
+            if ((attributes & FileAttributes.ReparsePoint) != 0) continue; // never list or traverse symlinks/junctions
+
             if ((attributes & FileAttributes.Directory) != 0)
             {
                 if (FsUtil.IgnoredDirNames.Contains(name)) continue;
-                if ((attributes & FileAttributes.ReparsePoint) != 0) continue; // never descend into symlinks/junctions
 
                 string subPath;
                 try { subPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry)); }
@@ -243,6 +244,10 @@ public sealed class FileService
         // The active file directory is part of the allowed media scope.
         _policy.SetActiveFile(full);
 
+        // Let the watcher know this file already exists with this content, so the first external
+        // atomic overwrite (temp -> target) is recognised as an in-place change of a known file.
+        _watcher.RememberFile(full, sha, raw.LongLength, mtimeMs);
+
         return new ReadFileResult
         {
             Path = full,
@@ -253,6 +258,54 @@ public sealed class FileService
             MtimeMs = mtimeMs,
             Sha256 = sha,
         };
+    }
+
+    // ================================================================== statFile
+
+    /// <summary>
+    /// Lightweight stat for active-tab reconciliation: returns only exists / size / mtimeMs, never
+    /// reads content or hashes it. EnsureAllowed runs first, so an outside or symlinked path is
+    /// still rejected with FORBIDDEN even when the file does not exist. A directory (or a path that
+    /// vanishes mid-stat) is reported as exists = false for this file-oriented RPC.
+    /// </summary>
+    public Task<StatFileResult> StatFileAsync(string path, CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var full = _policy.EnsureAllowed(path);
+
+            try
+            {
+                var info = new FileInfo(full);
+                if (!info.Exists)
+                {
+                    return new StatFileResult { Exists = false, Size = null, MtimeMs = null };
+                }
+                return new StatFileResult
+                {
+                    Exists = true,
+                    Size = info.Length,
+                    MtimeMs = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
+                };
+            }
+            catch (FileNotFoundException)
+            {
+                return new StatFileResult { Exists = false, Size = null, MtimeMs = null };
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return new StatFileResult { Exists = false, Size = null, MtimeMs = null };
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new BridgeException("ACCESS_DENIED", $"没有权限读取文件信息: {full}", ex);
+            }
+            catch (IOException ex)
+            {
+                throw new BridgeException("IO_ERROR", $"读取文件信息失败: {full}（{ex.Message}）", ex);
+            }
+        }, ct);
     }
 
     // ================================================================== writeFile
@@ -791,24 +844,23 @@ public sealed class FileService
 
             try
             {
-                string arguments;
-                if (full.EndsWith(Path.DirectorySeparatorChar) || full.EndsWith(Path.AltDirectorySeparatorChar))
-                {
-                    // Drive / UNC root: a trailing backslash before the closing quote would be
-                    // parsed as an escaped quote, so just open the folder instead of selecting it.
-                    arguments = $"\"{full}\"";
-                }
-                else
-                {
-                    arguments = $"/select,\"{full}\"";
-                }
-
+                // ArgumentList applies the Windows quoting rules, so a trailing backslash (drive /
+                // UNC root) or spaces in the path can no longer break or inject into the arguments.
                 var startInfo = new ProcessStartInfo
                 {
                     FileName = "explorer.exe",
-                    Arguments = arguments,
-                    UseShellExecute = true,
+                    UseShellExecute = false,
                 };
+                if (full.EndsWith(Path.DirectorySeparatorChar) || full.EndsWith(Path.AltDirectorySeparatorChar))
+                {
+                    // Drive / UNC root: a root cannot be selected in its parent, so open the folder.
+                    startInfo.ArgumentList.Add(full);
+                }
+                else
+                {
+                    startInfo.ArgumentList.Add("/select,");
+                    startInfo.ArgumentList.Add(full);
+                }
                 Process.Start(startInfo);
                 return true;
             }

@@ -365,7 +365,17 @@ function FilesPanel() {
       case 'copy-abs':
       case 'copy-rel':
       case 'reveal': {
-        const node = findTreeNode(tree, command.path ?? '');
+        let node = findTreeNode(tree, command.path ?? '');
+        if (
+          !node &&
+          command.path &&
+          (command.command === 'rename' || command.command === 'delete')
+        ) {
+          // The top-bar action can arrive before FilesPanel's first tree load
+          // finishes (or right after switching from search). Construct the minimal
+          // node from the command path so the dialog still opens.
+          node = { name: basename(command.path), path: command.path, isDirectory: false };
+        }
         if (!node) {
           showToast('未在文件树中找到该文件，请先刷新文件树。', 'info');
           return;
