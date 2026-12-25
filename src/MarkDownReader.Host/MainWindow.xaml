@@ -1,0 +1,215 @@
+<Window x:Class="MarkDownReader.Host.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="MarkDownReader"
+        Icon="Assets/MarkDownReader.ico"
+        Width="1440"
+        Height="900"
+        MinWidth="1120"
+        MinHeight="720"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        ResizeMode="CanResize"
+        Background="Transparent"
+        WindowStartupLocation="CenterScreen"
+        AllowDrop="True"
+        PreviewDragOver="OnDragOver"
+        PreviewDrop="OnDrop"
+        Loaded="OnLoaded"
+        Closing="OnWindowClosing"
+        Closed="OnWindowClosed"
+        SourceInitialized="OnSourceInitialized"
+        StateChanged="OnWindowStateChanged">
+    <!--
+        Borderless "lab glass" shell. CaptionHeight=40 gives native drag / double-click maximize /
+        Aero Snap and 6px edge resizing through WindowChrome; the two rows below are the WPF
+        title bar (brand + document title + custom 46x40 window buttons) and the WebView2 surface.
+        GlassFrameThickness=-1 plus AcrylicBackdrop (DWM attr 38 / Win10 accent) makes the
+        transparent surfaces show the system blurred backdrop.
+    -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="40"
+                      ResizeBorderThickness="6"
+                      GlassFrameThickness="-1"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <!-- Protocol Lab shell tokens (Night defaults). ApplyThemeVisuals replaces these at runtime. -->
+        <SolidColorBrush x:Key="HostTitleBarBackground" Color="#FF08131F" />
+        <SolidColorBrush x:Key="HostTitleBarIcon" Color="#FFE9F2FA" />
+        <SolidColorBrush x:Key="HostTitleBarBrand" Color="#FFE9F2FA" />
+        <SolidColorBrush x:Key="HostTitleBarDoc" Color="#FF8FA9BE" />
+        <SolidColorBrush x:Key="HostTitleBarHover" Color="#FF0F2740" />
+        <SolidColorBrush x:Key="HostTitleBarActive" Color="#FF16324A" />
+        <SolidColorBrush x:Key="HostTitleBarHoverIcon" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="HostLogoBackground" Color="#FF35E0C8" />
+        <SolidColorBrush x:Key="HostLogoInk" Color="#FF06131F" />
+        <SolidColorBrush x:Key="HostTitleBarSeparator" Color="#998FA9BE" />
+
+        <!-- Min / max window buttons: 46x40, transparent; hover TopHover + HeadStrong icon. -->
+        <Style x:Key="TitleBarButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="40" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource HostTitleBarIcon}" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource HostTitleBarHover}" />
+                                <Setter Property="Foreground" Value="{DynamicResource HostTitleBarHoverIcon}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource HostTitleBarActive}" />
+                                <Setter Property="Foreground" Value="{DynamicResource HostTitleBarHoverIcon}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Close button: hover/active colors are fixed #E24B4A / #C43B3A with a white icon in every theme. -->
+        <Style x:Key="CloseTitleBarButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="40" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource HostTitleBarIcon}" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="#FFE24B4A" />
+                                <Setter Property="Foreground" Value="#FFFFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="#FFC43B3A" />
+                                <Setter Property="Foreground" Value="#FFFFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="RootGrid" Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: native glass title bar. Everything here is a WindowChrome caption (drag / double-click
+             maximize) except the three buttons marked IsHitTestVisibleInChrome in their styles. -->
+        <Border x:Name="TitleBar" Grid.Row="0" Height="40" Background="{DynamicResource HostTitleBarBackground}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Brand: small rounded logo square + MarkDownReader wordmark. -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                    <Border Width="20" Height="20" CornerRadius="5" Background="{DynamicResource HostLogoBackground}">
+                        <Viewbox Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Data="M 1,11 V 3 L 6,8 L 11,3 V 11"
+                                  Stroke="{DynamicResource HostLogoInk}"
+                                  StrokeThickness="1.8"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Fill="Transparent" />
+                        </Viewbox>
+                    </Border>
+                    <TextBlock Text="MarkDownReader"
+                               Margin="9,0,0,0"
+                               VerticalAlignment="Center"
+                               FontFamily="Microsoft YaHei, Segoe UI"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource HostTitleBarBrand}" />
+                </StackPanel>
+
+                <!-- Current document title (set from DocumentTitleChanged; window Title stays for UIA). -->
+                <Grid Grid.Column="1" VerticalAlignment="Center" Margin="12,0,12,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Ellipse x:Name="DocTitleSeparator" Grid.Column="0" Width="3" Height="3"
+                             Fill="{DynamicResource HostTitleBarSeparator}" VerticalAlignment="Center"
+                             Margin="0,0,10,0" Visibility="Collapsed" />
+                    <TextBlock x:Name="DocTitleText" Grid.Column="1" Text="" VerticalAlignment="Center"
+                               FontFamily="Microsoft YaHei, Segoe UI" FontSize="13"
+                               Foreground="{DynamicResource HostTitleBarDoc}"
+                               TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                </Grid>
+
+                <!-- Window controls: 46x40 each, minimize / maximize-restore / close. -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <Button x:Name="MinimizeButton" Style="{StaticResource TitleBarButtonStyle}"
+                            Click="OnMinimizeClick" AutomationProperties.Name="最小化" ToolTip="最小化">
+                        <Grid Width="14" Height="14">
+                            <Path Data="M 1,7 H 13"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                  StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="MaximizeButton" Style="{StaticResource TitleBarButtonStyle}"
+                            Click="OnMaximizeRestoreClick" AutomationProperties.Name="最大化" ToolTip="最大化">
+                        <Grid Width="14" Height="14">
+                            <Path x:Name="MaximizeIcon" Data="M 1,1 H 13 V 13 H 1 Z"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                  StrokeThickness="1.25" StrokeLineJoin="Round" />
+                            <Grid x:Name="RestoreIcon" Visibility="Collapsed">
+                                <Path Data="M 4.5,4.5 H 13 V 13 H 4.5 Z M 9.5,4.5 V 1 H 1 V 9.5 H 4.5"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                      StrokeThickness="1.25" StrokeLineJoin="Round" />
+                            </Grid>
+                        </Grid>
+                    </Button>
+                    <Button x:Name="CloseButton" Style="{StaticResource CloseTitleBarButtonStyle}"
+                            Click="OnCloseClick" AutomationProperties.Name="关闭" ToolTip="关闭">
+                        <Grid Width="14" Height="14">
+                            <Path Data="M 1,1 L 13,13 M 13,1 L 1,13"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                  StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 1: WebView2 surface (transparent only while system Acrylic is actually active). -->
+        <wv2:WebView2 x:Name="WebView" Grid.Row="1"
+                      AllowExternalDrop="False"
+                      AllowDrop="True"
+                      DragOver="OnDragOver"
+                      Drop="OnDrop" />
+    </Grid>
+</Window>

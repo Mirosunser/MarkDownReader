@@ -1,0 +1,641 @@
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { renderMarkdown, renderMarkdownBlocks } from '../markdown/renderer';
+import { renderMermaidBlocks } from '../markdown/mermaidRunner';
+import { MermaidModal } from './MermaidModal';
+import { useMarkdownLinks } from './useMarkdownLinks';
+import { selectActiveTab, useAppStore } from '../state/useAppStore';
+import type { MarkdownBlockKind, RenderedBlock, Theme } from '../types';
+import { copyText } from '../utils/clipboard';
+import { scrollToAnchorIn } from '../utils/dom';
+import { pathKey } from '../utils/path';
+import { replaceLineSlice, toggleTaskCheckboxAt } from '../utils/sourceBlocks';
+
+const KIND_LABELS: Record<MarkdownBlockKind, string> = {
+  frontmatter: 'YAML',
+  heading: '标题',
+  paragraph: '段落',
+  list: '列表',
+  blockquote: '引用',
+  alert: 'Alert',
+  table: '表格',
+  code: '代码',
+  mermaid: 'Mermaid',
+  math: '公式',
+  hr: '分割线',
+  footnote: '脚注',
+  meta: '定义',
+};
+
+interface ActiveRowEdit {
+  rowIndex: number;
+  startLine: number;
+  endLine: number;
+  draft: string;
+}
+
+interface ParallelPreviewCellProps {
+  html: string;
+  theme: Theme;
+  readonly?: boolean;
+  onOpenLink: (href: string) => void;
+  onMermaidOpen: (svg: string, source: string) => void;
+  onToggleCheckbox: (startLine: number, endLine: number, occurrence: number) => void;
+  onFocusSource: () => void;
+}
+
+const ParallelPreviewCell = memo(function ParallelPreviewCell({
+  html,
+  theme,
+  readonly,
+  onOpenLink,
+  onMermaidOpen,
+  onToggleCheckbox,
+  onFocusSource,
+}: ParallelPreviewCellProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const showToast = useAppStore((state) => state.showToast);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (el.querySelector('.mermaid-block')) {
+      void renderMermaidBlocks(el, theme).catch((error) => {
+        console.error('Mermaid renderer failed', error);
+      });
+    }
+    const boxes = el.querySelectorAll<HTMLInputElement>('input.task-list-item-checkbox');
+    boxes.forEach((box) => {
+      box.disabled = Boolean(readonly);
+    });
+  }, [html, theme, readonly]);
+
+  async function handleClick(event: React.MouseEvent<HTMLDivElement>) {
+    const target = event.target as Element | null;
+    if (!target || typeof target.closest !== 'function') return;
+
+    const checkbox = target.closest('input.task-list-item-checkbox') as HTMLInputElement | null;
+    if (checkbox) {
+      event.preventDefault();
+      if (readonly) return;
+      const item = checkbox.closest('li[data-src-start][data-src-end]');
+      if (!item) return;
+      const s = Number.parseInt(item.getAttribute('data-src-start') ?? '', 10);
+      const e = Number.parseInt(item.getAttribute('data-src-end') ?? '', 10);
+      if (!Number.isFinite(s) || !Number.isFinite(e)) return;
+      const boxes = Array.from(item.querySelectorAll<HTMLInputElement>('input.task-list-item-checkbox'));
+      const occ = Math.max(0, boxes.indexOf(checkbox));
+      onToggleCheckbox(s, e, occ);
+      return;
+    }
+
+    const copyBtn = target.closest('button.code-copy') as HTMLButtonElement | null;
+    if (copyBtn) {
+      const code = copyBtn.closest('.code-block')?.querySelector('code')?.textContent ?? '';
+      const ok = await copyText(code);
+      if (ok) {
+        copyBtn.textContent = '已复制';
+        copyBtn.classList.add('copied');
+        window.setTimeout(() => {
+          if (copyBtn.isConnected) {
+            copyBtn.textContent = '复制代码';
+            copyBtn.classList.remove('copied');
+          }
+        }, 1500);
+        showToast('已复制代码', 'success');
+      } else {
+        showToast('复制失败', 'error');
+      }
+      return;
+    }
+
+    const mermaidBtn = target.closest('.mermaid-open');
+    const diagram = target.closest('.mermaid-diagram');
+    if (mermaidBtn || diagram) {
+      const block = (mermaidBtn ?? diagram)?.closest('.mermaid-block');
+      const svg = block?.querySelector('.mermaid-diagram svg');
+      if (!svg) {
+        showToast('图表尚未渲染完成', 'info');
+        return;
+      }
+      const source = block?.querySelector('.mermaid-source')?.textContent ?? '';
+      onMermaidOpen(svg.outerHTML, source);
+      return;
+    }
+
+    const anchor = target.closest('a') as HTMLAnchorElement | null;
+    if (anchor) {
+      event.preventDefault();
+      onOpenLink(anchor.getAttribute('href') ?? '');
+      return;
+    }
+
+    if (target.closest('summary, button, input')) return;
+    // Let text selection happen without stealing focus, otherwise click focuses left source.
+    const sel = window.getSelection();
+    if (!readonly && (!sel || sel.isCollapsed)) {
+      onFocusSource();
+    }
+  }
+
+  return (
+    <div
+      ref={ref}
+      className="markdown-body parallel-preview-body"
+      onClick={(event) => {
+        void handleClick(event);
+      }}
+      dangerouslySetInnerHTML={{
+        __html: html || '<span class="parallel-empty-preview">空段落（在左侧输入 Markdown）</span>',
+      }}
+    />
+  );
+});
+
+interface ParallelSourceCellProps {
+  value: string;
+  startLine: number;
+  endLine: number;
+  kind: MarkdownBlockKind;
+  readonly?: boolean;
+  textareaRef: (el: HTMLTextAreaElement | null) => void;
+  onFocus: () => void;
+  onBlur: () => void;
+  onChange: (nextValue: string) => void;
+  onInsertBelow: () => void;
+}
+
+function ParallelSourceCell({
+  value,
+  startLine,
+  endLine,
+  kind,
+  readonly,
+  textareaRef,
+  onFocus,
+  onBlur,
+  onChange,
+  onInsertBelow,
+}: ParallelSourceCellProps) {
+  const localRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastWidthRef = useRef<number>(0);
+
+  const syncHeight = useCallback(() => {
+    const el = localRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = `${Math.max(32, el.scrollHeight)}px`;
+    if (el.style.height !== nextHeight) {
+      el.style.height = nextHeight;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    syncHeight();
+  }, [value, syncHeight]);
+
+  // Only re-measure height when the column WIDTH actually changes (never on
+  // self height changes, which would cause a ResizeObserver repaint loop).
+  useEffect(() => {
+    const el = localRef.current;
+    const container = el?.parentElement;
+    if (!container) return;
+    lastWidthRef.current = Math.round(container.getBoundingClientRect().width);
+    const ro = new ResizeObserver((entries) => {
+      const width = Math.round(entries[0]?.contentRect.width ?? 0);
+      if (width > 0 && width !== lastWidthRef.current) {
+        lastWidthRef.current = width;
+        syncHeight();
+      }
+    });
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, [syncHeight]);
+
+  const setRef = useCallback(
+    (el: HTMLTextAreaElement | null) => {
+      localRef.current = el;
+      textareaRef(el);
+    },
+    [textareaRef],
+  );
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.currentTarget.blur();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      onInsertBelow();
+      return;
+    }
+    if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      const el = event.currentTarget;
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const next = `${el.value.slice(0, start)}  ${el.value.slice(end)}`;
+      onChange(next);
+      requestAnimationFrame(() => {
+        if (localRef.current) {
+          localRef.current.selectionStart = start + 2;
+          localRef.current.selectionEnd = start + 2;
+        }
+      });
+    }
+  }
+
+  const lineLabel =
+    startLine >= 0
+      ? startLine + 1 === endLine || endLine <= startLine
+        ? `L${startLine + 1}`
+        : `L${startLine + 1}–${endLine}`
+      : '脚注';
+
+  return (
+    <div className="parallel-source-inner">
+      <div className="parallel-row-meta">
+        <span className="parallel-line-badge">{lineLabel}</span>
+        <span className={`parallel-kind-badge kind-${kind}`}>{KIND_LABELS[kind]}</span>
+      </div>
+      {readonly ? (
+        <div className="parallel-readonly-source">脚注汇总区（请在对应定义行编辑原文）</div>
+      ) : (
+        <textarea
+          ref={setRef}
+          className="parallel-source-textarea"
+          value={value}
+          rows={1}
+          spellCheck={false}
+          placeholder="输入 Markdown…"
+          onFocus={onFocus}
+          onBlur={onBlur}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={handleKeyDown}
+        />
+      )}
+    </div>
+  );
+}
+
+export function ParallelSplitView() {
+  const tab = useAppStore(selectActiveTab);
+  const theme = useAppStore((state) => state.theme);
+  const setTabContent = useAppStore((state) => state.setTabContent);
+  const setHeadings = useAppStore((state) => state.setHeadings);
+  const pendingAnchor = useAppStore((state) => state.pendingAnchor);
+  const clearPendingAnchor = useAppStore((state) => state.clearPendingAnchor);
+  const revealRequest = useAppStore((state) => state.revealRequest);
+  const clearRevealRequest = useAppStore((state) => state.clearRevealRequest);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const textareaMapRef = useRef<Map<number, HTMLTextAreaElement>>(new Map());
+  const selfContentRef = useRef<string | null>(null);
+  const [activeEdit, setActiveEdit] = useState<ActiveRowEdit | null>(null);
+  const [hoveredRow, setHoveredRow] = useState<number | null>(null);
+  const [mermaid, setMermaid] = useState<{ svg: string; source: string } | null>(null);
+  const [splitPct, setSplitPct] = useState<number>(48);
+  const [baseSnapshot, setBaseSnapshot] = useState<{ tabId: string; content: string }>({
+    tabId: tab?.id ?? '',
+    content: tab?.content ?? '',
+  });
+  const pendingFocusLineRef = useRef<number | null>(null);
+
+  const openLink = useMarkdownLinks(tab, scrollRef);
+
+  // Refresh the parsed block structure whenever the tab changes, when an
+  // external change arrives, or when no row is actively being edited.
+  useEffect(() => {
+    if (!tab) return;
+    if (baseSnapshot.tabId !== tab.id) {
+      selfContentRef.current = null;
+      setActiveEdit(null);
+      setBaseSnapshot({ tabId: tab.id, content: tab.content });
+      return;
+    }
+    if (activeEdit && selfContentRef.current === tab.content) {
+      // Change came from our own active textarea typing — keep block structure stable.
+      return;
+    }
+    if (activeEdit && selfContentRef.current !== tab.content) {
+      // External Agent reload / revert arrived: drop active edit and re-parse cleanly.
+      setActiveEdit(null);
+    }
+    if (baseSnapshot.content !== tab.content) {
+      setBaseSnapshot({ tabId: tab.id, content: tab.content });
+    }
+  }, [tab?.id, tab?.content, activeEdit, baseSnapshot.tabId, baseSnapshot.content]);
+
+  const parsed = useMemo(
+    () => renderMarkdownBlocks(baseSnapshot.content, { filePath: tab?.path }),
+    [baseSnapshot.content, tab?.path],
+  );
+
+  // Live preview for the single active row being typed.
+  const activePreviewHtml = useMemo(() => {
+    if (!activeEdit || !tab) return null;
+    return renderMarkdown(activeEdit.draft, { filePath: tab.path }).html;
+  }, [activeEdit?.draft, tab?.path]);
+
+  // Keep Outline (TOC) fresh.
+  useEffect(() => {
+    if (!tab) return;
+    if (!activeEdit) {
+      setHeadings(parsed.headings);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      try {
+        setHeadings(renderMarkdown(tab.content, { filePath: tab.path }).headings);
+      } catch {
+        // ignore transient errors
+      }
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [parsed.headings, activeEdit, tab?.content, tab?.path, setHeadings]);
+
+  // Focus newly inserted block after re-parse.
+  useEffect(() => {
+    const targetLine = pendingFocusLineRef.current;
+    if (targetLine === null || activeEdit) return;
+    const idx = parsed.blocks.findIndex(
+      (b) => !b.readonly && targetLine >= b.startLine && targetLine <= b.endLine,
+    );
+    if (idx >= 0) {
+      pendingFocusLineRef.current = null;
+      requestAnimationFrame(() => {
+        const ta = textareaMapRef.current.get(idx);
+        if (ta) {
+          ta.focus();
+          ta.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      });
+    }
+  }, [parsed.blocks, activeEdit]);
+
+  // Outline click / relative anchor jump.
+  useEffect(() => {
+    if (!pendingAnchor || !tab || pendingAnchor.tabId !== tab.id) return;
+    const container = scrollRef.current;
+    if (!container) return;
+    let attempts = 0;
+    let timer: number | undefined;
+    const attempt = () => {
+      if (scrollToAnchorIn(container, pendingAnchor.anchor, 'smooth')) {
+        clearPendingAnchor(pendingAnchor.nonce);
+      } else if (++attempts < 10) {
+        timer = window.setTimeout(attempt, 60);
+      }
+    };
+    attempt();
+    return () => {
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [pendingAnchor, tab?.id, tab?.content, clearPendingAnchor]);
+
+  // Full-text search jump (`revealRequest`).
+  useEffect(() => {
+    if (!revealRequest || !tab || pathKey(revealRequest.path) !== pathKey(tab.path)) return;
+    const line0 = Math.max(0, (revealRequest.line ?? 1) - 1);
+    const idx = parsed.blocks.findIndex(
+      (b) => !b.readonly && line0 >= b.startLine && line0 < Math.max(b.endLine, b.startLine + 1),
+    );
+    if (idx >= 0) {
+      const ta = textareaMapRef.current.get(idx);
+      if (ta) {
+        ta.focus();
+        ta.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    }
+    clearRevealRequest(revealRequest.nonce);
+  }, [revealRequest, tab?.id, tab?.path, parsed.blocks, clearRevealRequest]);
+
+  useEffect(() => {
+    setMermaid(null);
+  }, [tab?.id]);
+
+  const handleRowFocus = useCallback((rowIndex: number, block: RenderedBlock) => {
+    if (block.readonly) return;
+    setActiveEdit((prev) => {
+      if (prev && prev.rowIndex === rowIndex) return prev;
+      return {
+        rowIndex,
+        startLine: block.startLine,
+        endLine: block.endLine,
+        draft: block.source,
+      };
+    });
+  }, []);
+
+  const handleRowChange = useCallback(
+    (rowIndex: number, block: RenderedBlock, nextDraft: string) => {
+      const currentTab = selectActiveTab(useAppStore.getState());
+      if (!currentTab) return;
+
+      setActiveEdit((prev) => {
+        const startLine = prev && prev.rowIndex === rowIndex ? prev.startLine : block.startLine;
+        const endLine = prev && prev.rowIndex === rowIndex ? prev.endLine : block.endLine;
+        const result = replaceLineSlice(currentTab.content, startLine, endLine, nextDraft);
+        if (result.ok) {
+          selfContentRef.current = result.content;
+          setTabContent(currentTab.id, result.content);
+        }
+        const normalizedDraft = nextDraft.replace(/\r\n?/g, '\n');
+        const nextLineCount = normalizedDraft.length === 0 ? 1 : normalizedDraft.split('\n').length;
+        return {
+          rowIndex,
+          startLine,
+          endLine: startLine + nextLineCount,
+          draft: nextDraft,
+        };
+      });
+    },
+    [setTabContent],
+  );
+
+  const handleRowBlur = useCallback(() => {
+    setActiveEdit(null);
+    const currentTab = selectActiveTab(useAppStore.getState());
+    if (currentTab) {
+      selfContentRef.current = null;
+      setBaseSnapshot({ tabId: currentTab.id, content: currentTab.content });
+    }
+  }, []);
+
+  const handleInsertBelow = useCallback(
+    (rowIndex: number, block: RenderedBlock) => {
+      const currentTab = selectActiveTab(useAppStore.getState());
+      if (!currentTab) return;
+      const curEnd =
+        activeEdit && activeEdit.rowIndex === rowIndex ? activeEdit.endLine : block.endLine;
+      const curDraft =
+        activeEdit && activeEdit.rowIndex === rowIndex ? activeEdit.draft : block.source;
+      const startLine =
+        activeEdit && activeEdit.rowIndex === rowIndex ? activeEdit.startLine : block.startLine;
+      const nextSlice = `${curDraft}\n\n新段落`;
+      const result = replaceLineSlice(currentTab.content, startLine, curEnd, nextSlice);
+      if (result.ok) {
+        selfContentRef.current = null;
+        pendingFocusLineRef.current = curEnd + 1;
+        setActiveEdit(null);
+        setTabContent(currentTab.id, result.content);
+        setBaseSnapshot({ tabId: currentTab.id, content: result.content });
+      }
+    },
+    [activeEdit, setTabContent],
+  );
+
+  const handleAppendBlock = useCallback(() => {
+    const currentTab = selectActiveTab(useAppStore.getState());
+    if (!currentTab) return;
+    const base = currentTab.content.replace(/\r\n?/g, '\n');
+    const prefix = base.length === 0 ? '' : base.endsWith('\n\n') ? '' : base.endsWith('\n') ? '\n' : '\n\n';
+    const nextContent = `${base}${prefix}新段落\n`;
+    const newLineIndex = nextContent.split('\n').length - 2;
+    selfContentRef.current = null;
+    pendingFocusLineRef.current = Math.max(0, newLineIndex);
+    setActiveEdit(null);
+    setTabContent(currentTab.id, nextContent);
+    setBaseSnapshot({ tabId: currentTab.id, content: nextContent });
+  }, [setTabContent]);
+
+  const handleToggleCheckbox = useCallback(
+    (startLine: number, endLine: number, occurrence: number) => {
+      const currentTab = selectActiveTab(useAppStore.getState());
+      if (!currentTab) return;
+      const result = toggleTaskCheckboxAt(currentTab.content, startLine, endLine, occurrence);
+      if (result.ok) {
+        selfContentRef.current = null;
+        setActiveEdit(null);
+        setTabContent(currentTab.id, result.content);
+        setBaseSnapshot({ tabId: currentTab.id, content: result.content });
+      }
+    },
+    [setTabContent],
+  );
+
+  const startResizeSplit = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const container = scrollRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const onMove = (moveEvent: MouseEvent) => {
+      const pct = ((moveEvent.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+      setSplitPct(Math.min(68, Math.max(30, pct)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, []);
+
+  if (!tab) return null;
+
+  const gridStyle = {
+    '--parallel-left-col': `${splitPct.toFixed(1)}%`,
+  } as React.CSSProperties;
+
+  return (
+    <div className="parallel-split-shell" style={gridStyle}>
+      <div className="parallel-col-headers" aria-hidden="true">
+        <div className="parallel-col-header">
+          <span className="eyebrow">SOURCE · 源码</span>
+          <span className="parallel-col-count">{parsed.blocks.length} 块</span>
+        </div>
+        <div
+          className="parallel-col-resizer"
+          title="拖动调整左右比例"
+          onMouseDown={startResizeSplit}
+        />
+        <div className="parallel-col-header">
+          <span className="eyebrow">PREVIEW · 实时对照</span>
+          <span className="parallel-col-hint">按段逐行对齐 · Ctrl+Enter 下方插段</span>
+        </div>
+      </div>
+
+      <div ref={scrollRef} className="parallel-split-scroll">
+        <div className="parallel-rows">
+          {parsed.blocks.map((block, index) => {
+            const isActive = activeEdit?.rowIndex === index;
+            const isHovered = hoveredRow === index;
+            const currentSource = isActive ? activeEdit.draft : block.source;
+            const currentStart = isActive ? activeEdit.startLine : block.startLine;
+            const currentEnd = isActive ? activeEdit.endLine : block.endLine;
+            const currentHtml = isActive && activePreviewHtml !== null ? activePreviewHtml : block.html;
+
+            return (
+              <div
+                key={block.key}
+                className={`parallel-row${isActive ? ' active' : ''}${isHovered ? ' hovered' : ''}${
+                  block.readonly ? ' readonly' : ''
+                }`}
+                onMouseEnter={() => setHoveredRow(index)}
+                onMouseLeave={() => setHoveredRow((prev) => (prev === index ? null : prev))}
+              >
+                <div className="parallel-cell parallel-source-cell">
+                  <ParallelSourceCell
+                    value={currentSource}
+                    startLine={currentStart}
+                    endLine={currentEnd}
+                    kind={block.kind}
+                    readonly={block.readonly}
+                    textareaRef={(el) => {
+                      if (el) textareaMapRef.current.set(index, el);
+                      else textareaMapRef.current.delete(index);
+                    }}
+                    onFocus={() => handleRowFocus(index, block)}
+                    onBlur={handleRowBlur}
+                    onChange={(next) => handleRowChange(index, block, next)}
+                    onInsertBelow={() => handleInsertBelow(index, block)}
+                  />
+                </div>
+                <div className="parallel-row-divider" aria-hidden="true" />
+                <div className="parallel-cell parallel-preview-cell">
+                  <ParallelPreviewCell
+                    html={currentHtml}
+                    theme={theme}
+                    readonly={block.readonly}
+                    onOpenLink={(href) => {
+                      void openLink(href);
+                    }}
+                    onMermaidOpen={(svg, source) => setMermaid({ svg, source })}
+                    onToggleCheckbox={handleToggleCheckbox}
+                    onFocusSource={() => {
+                      const ta = textareaMapRef.current.get(index);
+                      ta?.focus();
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="parallel-footer-actions">
+          <button
+            type="button"
+            className="parallel-add-block-btn"
+            onClick={handleAppendBlock}
+          >
+            <Plus size={14} />
+            <span>在末尾添加新段落</span>
+          </button>
+        </div>
+      </div>
+
+      {mermaid && (
+        <MermaidModal
+          svg={mermaid.svg}
+          source={mermaid.source}
+          theme={theme}
+          onClose={() => setMermaid(null)}
+        />
+      )}
+    </div>
+  );
+}

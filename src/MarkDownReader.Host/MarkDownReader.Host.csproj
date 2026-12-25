@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>MarkDownReader</AssemblyName>
+    <RootNamespace>MarkDownReader.Host</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\MarkDownReader.ico</ApplicationIcon>
+    <Version>26.12.25.1103</Version>
+    <AssemblyVersion>26.12.25.1103</AssemblyVersion>
+    <FileVersion>26.12.25.1103</FileVersion>
+    <InformationalVersion>26.12.25.1103</InformationalVersion>
+    <AssemblyTitle>MarkDownReader</AssemblyTitle>
+    <Product>MarkDownReader</Product>
+    <Description>MarkDownReader - local Markdown reading and light editing host.</Description>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Remove="wwwroot\**\*" />
+    <Resource Include="Assets\*.ico" />
+    <Content Include="wwwroot\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <!--
+      Zero-service fallback: embed the same built frontend into the host assembly so the app
+      still starts when wwwroot\ is missing next to the exe. LogicalName becomes
+      "EmbeddedApp/<relative path>" (RecursiveDir uses a backslash on Windows, which
+      EmbeddedAppHandler normalizes). Both item types are globs: an empty wwwroot still compiles.
+    -->
+    <EmbeddedResource Include="wwwroot\**\*">
+      <LogicalName>EmbeddedApp/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+      <WithCulture>false</WithCulture>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>

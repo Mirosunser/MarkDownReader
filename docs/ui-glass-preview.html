@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MarkDownReader · DSH 液态玻璃 & Protocol Lab 方案对比预览</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    background: var(--background, #090e16);
+    color: var(--foreground, #ebecee);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ================= Protocol Lab Tokens (A/B/C) ================= */
+  .stage[data-theme="night"] {
+    --pl-bg: #0A1626;
+    --pl-bg-alt: #0F2338;
+    --pl-top: #08131F;
+    --pl-head: #F2F8FC;
+    --pl-head-strong: #FFFFFF;
+    --pl-mute: #8AA6BE;
+    --pl-mute-dim: #62809A;
+    --pl-blue: #35E0C8;
+    --pl-accent-alt: #3D8BFF;
+    --pl-green: #3DDC97;
+    --pl-danger: #FF6B81;
+    --pl-link: #35E0C8;
+    --pl-card: #101F31;
+    --pl-input: #0B1A2B;
+    --pl-stroke: rgba(255, 255, 255, 0.14);
+    --pl-stroke-soft: rgba(255, 255, 255, 0.08);
+    --pl-select: rgba(53, 224, 200, 0.14);
+    --pl-hover: rgba(255, 255, 255, 0.06);
+    --pl-secondary: rgba(22, 50, 74, 0.62);
+    --pl-chip-on: rgba(22, 65, 82, 0.85);
+    --pl-on-accent: #06131F;
+    --pl-logo-bg: #35E0C8;
+    --pl-logo-ink: #06131F;
+    --pl-hl-top: rgba(255, 255, 255, 0.18);
+    --pl-hl-mid: rgba(255, 255, 255, 0.03);
+    --pl-glass-alpha: 56%;
+    --pl-paper-alpha: 74%;
+    --pl-win-alpha: 38%;
+    --pl-shadow: 0 24px 64px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255,255,255,0.12);
+    --pl-card-shadow: 0 12px 30px rgba(4, 11, 20, 0.36);
+    --pl-orb-1: rgba(53, 224, 200, 0.22);
+    --pl-orb-2: rgba(61, 139, 255, 0.20);
+    --pl-orb-3: rgba(61, 220, 151, 0.12);
+    --pl-code-bg: rgba(7, 17, 29, 0.78);
+    --pl-add-bg: rgba(61, 220, 151, 0.16);
+    --pl-add-fg: #7df0be;
+    --pl-del-bg: rgba(255, 107, 129, 0.16);
+    --pl-del-fg: #ff9aab;
+    --wall: radial-gradient(circle at 18% 22%, #1d5b7a 0%, transparent 46%),
+            radial-gradient(circle at 82% 28%, #203f8a 0%, transparent 48%),
+            radial-gradient(circle at 52% 88%, #104e4f 0%, transparent 50%),
+            linear-gradient(135deg, #071322 0%, #0d2138 50%, #081829 100%);
+  }
+
+  .stage[data-theme="day"] {
+    --pl-bg: #F2F5F9;
+    --pl-bg-alt: #E6EDF4;
+    --pl-top: #FFFFFF;
+    --pl-head: #121F2C;
+    --pl-head-strong: #08141F;
+    --pl-mute: #485E72;
+    --pl-mute-dim: #62788D;
+    --pl-blue: #0FA394;
+    --pl-accent-alt: #2F6FE0;
+    --pl-green: #1F9D63;
+    --pl-danger: #DC4A64;
+    --pl-link: #0FA394;
+    --pl-card: #FFFFFF;
+    --pl-input: #F4F8FB;
+    --pl-stroke: rgba(255, 255, 255, 0.78);
+    --pl-stroke-soft: rgba(18, 31, 44, 0.08);
+    --pl-select: rgba(15, 163, 148, 0.13);
+    --pl-hover: rgba(18, 31, 44, 0.05);
+    --pl-secondary: rgba(223, 243, 244, 0.72);
+    --pl-chip-on: rgba(210, 235, 237, 0.92);
+    --pl-on-accent: #FFFFFF;
+    --pl-logo-bg: #0FA394;
+    --pl-logo-ink: #FFFFFF;
+    --pl-hl-top: rgba(255, 255, 255, 0.72);
+    --pl-hl-mid: rgba(255, 255, 255, 0.14);
+    --pl-glass-alpha: 62%;
+    --pl-paper-alpha: 80%;
+    --pl-win-alpha: 42%;
+    --pl-shadow: 0 24px 64px rgba(18, 42, 68, 0.22), 0 0 0 1px rgba(255,255,255,0.75);
+    --pl-card-shadow: 0 8px 26px rgba(31, 56, 84, 0.08);
+    --pl-orb-1: rgba(15, 163, 148, 0.16);
+    --pl-orb-2: rgba(47, 111, 224, 0.14);
+    --pl-orb-3: rgba(31, 157, 99, 0.10);
+    --pl-code-bg: rgba(235, 242, 248, 0.85);
+    --pl-add-bg: rgba(31, 157, 99, 0.13);
+    --pl-add-fg: #136c42;
+    --pl-del-bg: rgba(220, 74, 100, 0.13);
+    --pl-del-fg: #a12239;
+    --wall: radial-gradient(circle at 18% 22%, #a8e6e2 0%, transparent 48%),
+            radial-gradient(circle at 82% 24%, #b5cff9 0%, transparent 50%),
+            radial-gradient(circle at 52% 88%, #c7ebd9 0%, transparent 48%),
+            linear-gradient(135deg, #dfeaf4 0%, #eff4fa 50%, #e1edf6 100%);
+  }
+
+  .stage[data-theme="eyecare"] {
+    --pl-bg: #EAE2C9;
+    --pl-bg-alt: #DED4B2;
+    --pl-top: #F1E9D1;
+    --pl-head: #242111;
+    --pl-head-strong: #14120A;
+    --pl-mute: #574E31;
+    --pl-mute-dim: #6D623F;
+    --pl-blue: #55803A;
+    --pl-accent-alt: #8FAF3E;
+    --pl-green: #55803A;
+    --pl-danger: #B45C4A;
+    --pl-link: #55803A;
+    --pl-card: #F6EFDA;
+    --pl-input: #FAF4E0;
+    --pl-stroke: rgba(216, 203, 166, 0.82);
+    --pl-stroke-soft: rgba(74, 66, 40, 0.10);
+    --pl-select: rgba(85, 128, 58, 0.14);
+    --pl-hover: rgba(74, 66, 40, 0.06);
+    --pl-secondary: rgba(230, 220, 186, 0.72);
+    --pl-chip-on: rgba(224, 212, 168, 0.92);
+    --pl-on-accent: #F6EFDA;
+    --pl-logo-bg: #55803A;
+    --pl-logo-ink: #F6EFDA;
+    --pl-hl-top: rgba(255, 250, 232, 0.65);
+    --pl-hl-mid: rgba(255, 250, 232, 0.12);
+    --pl-glass-alpha: 68%;
+    --pl-paper-alpha: 84%;
+    --pl-win-alpha: 48%;
+    --pl-shadow: 0 24px 64px rgba(56, 44, 18, 0.24), 0 0 0 1px rgba(255,248,225,0.65);
+    --pl-card-shadow: 0 8px 24px rgba(80, 62, 26, 0.10);
+    --pl-orb-1: rgba(85, 128, 58, 0.14);
+    --pl-orb-2: rgba(143, 175, 62, 0.13);
+    --pl-orb-3: rgba(200, 185, 138, 0.22);
+    --pl-code-bg: rgba(235, 226, 196, 0.82);
+    --pl-add-bg: rgba(85, 128, 58, 0.15);
+    --pl-add-fg: #345620;
+    --pl-del-bg: rgba(180, 92, 74, 0.15);
+    --pl-del-fg: #843627;
+    --wall: radial-gradient(circle at 18% 22%, #c9d5a6 0%, transparent 48%),
+            radial-gradient(circle at 82% 24%, #dfd2a5 0%, transparent 50%),
+            radial-gradient(circle at 55% 88%, #c3cfa1 0%, transparent 48%),
+            linear-gradient(135deg, #dcd2b0 0%, #ebe3ca 50%, #e0d6b6 100%);
+  }
+
+  /* ================= DSH Aqua Liquid Glass overrides (variant d) ================= */
+  .stage[data-theme="night"] .win[data-variant="d"] {
+    --pl-bg: #0C121B;
+    --pl-bg-alt: #111A27;
+    --pl-top: #0C121B;
+    --pl-head: #EBECEE;
+    --pl-head-strong: #FFFFFF;
+    --pl-mute: #B8BABC;
+    --pl-mute-dim: #8E9093;
+    --pl-blue: #6E9BE8;
+    --pl-accent-alt: #4A7FD9;
+    --pl-green: #4AC88C;
+    --pl-danger: #F07878;
+    --pl-link: #FFA26B;
+    --pl-card: #111A27;
+    --pl-input: #101927;
+    --pl-stroke: rgba(148, 180, 220, 0.16);
+    --pl-stroke-soft: rgba(148, 180, 220, 0.10);
+    --pl-select: rgba(255, 255, 255, 0.14);
+    --pl-hover: rgba(126, 164, 223, 0.10);
+    --pl-secondary: rgba(207, 224, 245, 0.08);
+    --pl-chip-on: rgba(255, 255, 255, 0.16);
+    --pl-on-accent: #FFFFFF;
+    --pl-logo-bg: linear-gradient(135deg, rgba(110, 155, 232, 0.9), rgba(74, 127, 217, 0.72));
+    --pl-logo-ink: #FFFFFF;
+    --pl-orb-1: hsla(177, 90%, 62%, 0.17);
+    --pl-orb-2: rgba(110, 155, 232, 0.18);
+    --pl-orb-3: rgba(255, 162, 107, 0.10);
+    --pl-code-bg: rgba(12, 18, 27, 0.50);
+    --pl-add-bg: rgba(74, 200, 140, 0.16);
+    --pl-add-fg: #8ef0bf;
+    --pl-del-bg: rgba(240, 120, 120, 0.16);
+    --pl-del-fg: #ffaaaa;
+    --dsh-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+               inset 1px 1px 0 rgba(255, 255, 255, 0.14),
+               inset -1px -1px 0 rgba(0, 8, 18, 0.36),
+               inset 0 2px 6px -3px rgba(255, 255, 255, 0.40);
+    --dsh-pill-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.06));
+    --dsh-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36),
+                       inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+                       inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+                       0 2px 12px -2px rgba(0, 0, 0, 0.35);
+    --dsh-halo: 0 1px 2px rgba(0, 0, 0, 0.45), 0 0 10px rgba(0, 0, 0, 0.22);
+    --pl-glass-alpha: 24%;
+    --pl-paper-alpha: 38%;
+    --pl-win-alpha: 26%;
+  }
+
+  .stage[data-theme="day"] .win[data-variant="d"] {
+    --pl-bg: #F2F5FA;
+    --pl-head: #1C2430;
+    --pl-head-strong: #0C121B;
+    --pl-mute: #526074;
+    --pl-mute-dim: #738196;
+    --pl-blue: #4A7FD9;
+    --pl-accent-alt: #3567BF;
+    --pl-green: #1E9E68;
+    --pl-danger: #D94F5C;
+    --pl-link: #D96B2B;
+    --pl-card: #FFFFFF;
+    --pl-input: #FFFFFF;
+    --pl-stroke: rgba(255, 255, 255, 0.72);
+    --pl-stroke-soft: rgba(19, 45, 83, 0.09);
+    --pl-select: rgba(255, 255, 255, 0.62);
+    --pl-hover: rgba(19, 45, 83, 0.05);
+    --pl-secondary: rgba(255, 255, 255, 0.46);
+    --pl-chip-on: rgba(255, 255, 255, 0.78);
+    --pl-on-accent: #FFFFFF;
+    --pl-logo-bg: linear-gradient(135deg, #5A8FE8, #3D6EC9);
+    --pl-logo-ink: #FFFFFF;
+    --pl-code-bg: rgba(255, 255, 255, 0.56);
+    --dsh-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.80),
+               inset 1px 1px 0 rgba(255, 255, 255, 0.90),
+               inset -1px -1px 0 rgba(19, 45, 83, 0.08),
+               inset 0 2px 8px -3px rgba(255, 255, 255, 0.92);
+    --dsh-pill-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.48));
+    --dsh-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                       inset 0 -1px 0 rgba(19, 45, 83, 0.08),
+                       0 3px 12px -3px rgba(19, 45, 83, 0.14);
+    --dsh-halo: none;
+    --pl-glass-alpha: 36%;
+    --pl-paper-alpha: 54%;
+    --pl-win-alpha: 30%;
+  }
+
+  .stage[data-theme="eyecare"] .win[data-variant="d"] {
+    --pl-bg: #ECE5D0;
+    --pl-head: #262216;
+    --pl-head-strong: #15130B;
+    --pl-mute: #5D553D;
+    --pl-mute-dim: #7B7154;
+    --pl-blue: #55803A;
+    --pl-accent-alt: #44682E;
+    --pl-link: #B56224;
+    --pl-card: #FBF5E2;
+    --pl-input: #FBF5E2;
+    --pl-stroke: rgba(255, 250, 234, 0.72);
+    --pl-stroke-soft: rgba(74, 66, 40, 0.10);
+    --pl-select: rgba(255, 250, 234, 0.56);
+    --pl-hover: rgba(74, 66, 40, 0.05);
+    --pl-secondary: rgba(255, 250, 234, 0.40);
+    --pl-chip-on: rgba(255, 250, 234, 0.74);
+    --pl-code-bg: rgba(247, 240, 218, 0.56);
+    --dsh-rim: inset 0 0 0 1px rgba(255, 250, 234, 0.75),
+               inset 1px 1px 0 rgba(255, 250, 234, 0.85),
+               inset -1px -1px 0 rgba(80, 62, 26, 0.10);
+    --dsh-pill-bg: linear-gradient(180deg, rgba(255, 250, 234, 0.78), rgba(246, 238, 210, 0.46));
+    --dsh-pill-shadow: inset 0 1px 0 rgba(255, 250, 234, 0.90), 0 3px 10px -2px rgba(80, 62, 26, 0.12);
+    --dsh-halo: none;
+    --pl-glass-alpha: 42%;
+    --pl-paper-alpha: 60%;
+    --pl-win-alpha: 34%;
+  }
+
+  .stage[data-glass="off"] {
+    --pl-glass-alpha: 100% !important;
+    --pl-paper-alpha: 100% !important;
+    --pl-win-alpha: 100% !important;
+  }
+
+  .shell { max-width: 1280px; margin: 0 auto; padding: 14px 18px 26px; }
+
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px 14px; padding: 11px 14px; border-radius: 14px;
+    background: var(--card, #111a27); border: 1px solid var(--border, rgba(148,180,220,0.16));
+    margin-bottom: 12px;
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .ctrl-label {
+    font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+    color: var(--muted-foreground, #8e9093); margin-right: 4px;
+  }
+  .seg-btn {
+    border: 1px solid transparent; background: transparent;
+    color: var(--muted-foreground, #b8babc); padding: 5px 10px; border-radius: 8px;
+    font-size: 12px; font-weight: 600; cursor: pointer;
+    transition: all 140ms cubic-bezier(0.25, 0.1, 0.25, 1);
+  }
+  .seg-btn:hover { color: var(--foreground, #fff); background: rgba(128,128,128,0.14); }
+  .seg-btn.active { background: var(--primary, #6E9BE8); color: var(--primary-foreground, #fff); }
+
+  .variant-info {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 8px; margin: 0 2px 10px; font-size: 13px;
+  }
+  .variant-title { font-weight: 700; color: var(--foreground, #ebecee); }
+  .variant-desc { color: var(--muted-foreground, #9bb2c5); font-size: 12px; }
+  .variant-badge {
+    display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px;
+    border-radius: 999px; margin-left: 8px;
+    background: rgba(110, 155, 232, 0.18); color: #8fb6f5; border: 1px solid rgba(110, 155, 232, 0.4);
+  }
+
+  .stage {
+    position: relative; border-radius: 18px; padding: 22px; background: var(--wall);
+    overflow: hidden; color: var(--pl-head); transition: background 260ms ease;
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+  .stage[data-theme="night"][data-variant-active="d"] {
+    background:
+      radial-gradient(circle at 22% 18%, rgba(72, 168, 210, 0.50) 0%, transparent 45%),
+      radial-gradient(circle at 78% 26%, rgba(110, 128, 230, 0.42) 0%, transparent 48%),
+      radial-gradient(circle at 60% 85%, rgba(255, 162, 107, 0.28) 0%, transparent 46%),
+      radial-gradient(circle at 15% 82%, rgba(46, 200, 185, 0.32) 0%, transparent 44%),
+      linear-gradient(135deg, #0b1424 0%, #14223b 52%, #0e192a 100%);
+  }
+  .stage[data-wall="plain"] { background: linear-gradient(140deg, var(--pl-bg), var(--pl-bg-alt)) !important; }
+  .stage::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.032) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.032) 1px, transparent 1px);
+    background-size: 48px 48px;
+  }
+  .stage[data-wall="plain"]::before { opacity: 0.22; }
+
+  .win {
+    position: relative; z-index: 1; border-radius: 16px; overflow: hidden;
+    background: color-mix(in srgb, var(--pl-bg) var(--pl-win-alpha), transparent);
+    backdrop-filter: blur(26px) saturate(135%);
+    -webkit-backdrop-filter: blur(26px) saturate(135%);
+    box-shadow: var(--pl-shadow);
+    min-height: 590px; display: flex; flex-direction: column;
+  }
+  .win[data-variant="d"] {
+    backdrop-filter: blur(20px) saturate(125%);
+    -webkit-backdrop-filter: blur(20px) saturate(125%);
+    box-shadow: 0 28px 72px rgba(2, 6, 14, 0.55), var(--dsh-rim);
+    border-radius: 18px;
+  }
+  .stage[data-glass="off"] .win {
+    backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--pl-bg);
+  }
+
+  .orb {
+    position: absolute; border-radius: 50%; filter: blur(72px);
+    pointer-events: none; z-index: 0; transition: opacity 220ms ease;
+  }
+  .stage[data-glass="off"] .orb { opacity: 0.14; }
+  .orb-1 { width: 380px; height: 380px; left: -90px; bottom: -110px; background: var(--pl-orb-1); }
+  .orb-2 { width: 360px; height: 360px; right: -80px; top: -100px; background: var(--pl-orb-2); }
+  .orb-3 { width: 320px; height: 220px; left: 42%; bottom: -90px; background: var(--pl-orb-3); }
+
+  .glass {
+    position: relative;
+    background: color-mix(in srgb, var(--pl-card) var(--pl-glass-alpha), transparent);
+    backdrop-filter: blur(20px) saturate(125%);
+    -webkit-backdrop-filter: blur(20px) saturate(125%);
+    border: 1px solid var(--pl-stroke);
+    border-radius: 14px;
+    box-shadow: var(--pl-card-shadow);
+  }
+  .win[data-variant="d"] .glass {
+    border: 1px solid var(--pl-stroke-soft);
+    box-shadow: var(--dsh-rim), 0 8px 28px rgba(0, 0, 0, 0.18);
+    border-radius: 18px;
+    backdrop-filter: blur(20px) saturate(118%);
+    -webkit-backdrop-filter: blur(20px) saturate(118%);
+  }
+  .glass::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit;
+    background: linear-gradient(180deg, var(--pl-hl-top) 0%, var(--pl-hl-mid) 40%, transparent 52%);
+    pointer-events: none; opacity: 0.68;
+  }
+  .win[data-variant="d"] .glass::before {
+    background: linear-gradient(180deg, rgba(255,255,255,0.11) 0%, rgba(255,255,255,0.02) 38%, transparent 55%);
+    opacity: 0.9;
+  }
+  .glass > * { position: relative; z-index: 1; }
+  .stage[data-glass="off"] .glass {
+    backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--pl-card);
+  }
+  .stage[data-glass="off"] .glass::before { opacity: 0.16; }
+
+  .paper-glass { background: color-mix(in srgb, var(--pl-card) var(--pl-paper-alpha), transparent); }
+  .win[data-variant="d"] .md-h1,
+  .win[data-variant="d"] .md-p,
+  .win[data-variant="d"] .tb-brand { text-shadow: var(--dsh-halo); }
+
+  /* Titlebar */
+  .titlebar {
+    position: relative; z-index: 2; height: 40px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding-left: 14px;
+    background: color-mix(in srgb, var(--pl-top) 26%, transparent);
+    border-bottom: 1px solid var(--pl-stroke-soft);
+    user-select: none;
+  }
+  .tb-brand { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 600; color: var(--pl-head-strong); }
+  .logo-sq {
+    width: 22px; height: 22px; border-radius: 6px;
+    background: var(--pl-logo-bg); color: var(--pl-logo-ink);
+    display: grid; place-items: center; font-weight: 800; font-size: 12px;
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--pl-blue) 40%, transparent);
+  }
+  .tb-doc { font-size: 12px; color: var(--pl-mute); font-family: Consolas, "Cascadia Mono", monospace; }
+  .win-controls { display: flex; height: 100%; }
+  .wc-btn {
+    width: 46px; height: 40px; border: 0; background: transparent; color: var(--pl-head);
+    display: grid; place-items: center; cursor: pointer; font-size: 13px; transition: background 120ms ease;
+  }
+  .wc-btn:hover { background: var(--pl-hover); color: var(--pl-head-strong); }
+  .wc-btn.close:hover { background: #E24B4A; color: #FFFFFF; }
+
+  .win-body { position: relative; z-index: 1; flex: 1; display: flex; gap: 10px; padding: 10px; min-height: 518px; }
+
+  /* Buttons */
+  .btn-primary {
+    position: relative; display: inline-flex; align-items: center; gap: 6px;
+    height: 30px; padding: 0 13px; border-radius: 9px;
+    border: 1px solid rgba(255,255,255,0.32);
+    background: linear-gradient(90deg, var(--pl-blue), var(--pl-accent-alt));
+    color: var(--pl-on-accent); font-size: 12px; font-weight: 700; cursor: pointer;
+    box-shadow: 0 6px 14px color-mix(in srgb, var(--pl-blue) 28%, transparent);
+    transition: transform 140ms ease, box-shadow 140ms ease; overflow: hidden;
+  }
+  .win[data-variant="d"] .btn-primary {
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(110,155,232,0.88), rgba(74,127,217,0.78));
+    border: 0;
+    box-shadow: var(--dsh-pill-shadow), 0 4px 16px rgba(74, 127, 217, 0.32);
+  }
+  .btn-primary:hover { transform: translateY(-2px); }
+  .btn-sec {
+    display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px;
+    border-radius: 8px; border: 1px solid var(--pl-stroke-soft);
+    background: var(--pl-secondary); color: var(--pl-head);
+    font-size: 12px; font-weight: 600; cursor: pointer; transition: all 140ms ease;
+  }
+  .win[data-variant="d"] .btn-sec {
+    border-radius: 999px;
+    border: 0;
+    box-shadow: var(--dsh-rim);
+    backdrop-filter: blur(14px);
+  }
+  .btn-sec:hover { transform: translateY(-1px); }
+  .btn-sec.accent { color: var(--pl-link); }
+
+  .eyebrow {
+    font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--pl-mute-dim);
+    transform: scale(0.84); transform-origin: left center;
+  }
+
+  /* Sidebar */
+  .sidebar { width: 234px; flex-shrink: 0; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .ws-select {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 11px; border-radius: 10px;
+    background: color-mix(in srgb, var(--pl-input) 58%, transparent);
+    border: 1px solid var(--pl-stroke-soft);
+    font-size: 12px; font-weight: 600; color: var(--pl-head-strong);
+  }
+  .win[data-variant="d"] .ws-select { border-radius: 14px; box-shadow: var(--dsh-rim); border: 0; }
+  .search-box {
+    width: 100%; padding: 7px 11px; border-radius: 10px;
+    background: color-mix(in srgb, var(--pl-input) 52%, transparent);
+    border: 1px solid var(--pl-stroke-soft); color: var(--pl-head); font-size: 12px; outline: none;
+  }
+  .win[data-variant="d"] .search-box { border-radius: 999px; }
+  .search-box:focus {
+    border-color: var(--pl-blue);
+    box-shadow: 0 0 0 1px var(--pl-blue), 0 0 14px color-mix(in srgb, var(--pl-blue) 35%, transparent);
+  }
+  .tree-list { display: flex; flex-direction: column; gap: 3px; font-size: 12px; flex: 1; }
+  .tree-item {
+    display: flex; align-items: center; gap: 7px; padding: 6px 10px; border-radius: 8px;
+    color: var(--pl-mute); cursor: pointer; transition: all 120ms ease;
+  }
+  .tree-item:hover { background: var(--pl-hover); color: var(--pl-head); transform: translateX(2px); }
+  .tree-item.active {
+    background: var(--pl-select); color: var(--pl-blue); font-weight: 600;
+    box-shadow: inset 3px 0 0 var(--pl-blue);
+  }
+  /* DSH Aqua capsule selected row! */
+  .win[data-variant="d"] .tree-item { border-radius: 999px; }
+  .win[data-variant="d"] .tree-item.active {
+    background: var(--dsh-pill-bg);
+    color: var(--pl-head-strong);
+    box-shadow: var(--dsh-pill-shadow);
+    backdrop-filter: blur(11px) saturate(1.15);
+  }
+  .tree-item.indent { padding-left: 22px; }
+  .tree-dot { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: var(--pl-green); box-shadow: 0 0 8px var(--pl-green); }
+
+  /* Icon rail (Variant B) */
+  .rail { width: 58px; flex-shrink: 0; padding: 12px 8px; display: none; flex-direction: column; align-items: center; gap: 10px; }
+  .rail-btn {
+    width: 38px; height: 38px; border-radius: 10px; border: 1px solid transparent;
+    background: transparent; color: var(--pl-mute); display: grid; place-items: center; cursor: pointer; font-size: 15px;
+  }
+  .rail-btn.active { background: var(--pl-select); color: var(--pl-blue); }
+
+  .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+
+  .metrics-strip { display: none; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .metric-card { padding: 10px 14px; }
+  .metric-val { font-family: Consolas, monospace; font-size: 16px; font-weight: 700; color: var(--pl-head-strong); margin-top: 2px; }
+  .metric-val.green { color: var(--pl-green); }
+  .metric-val.blue { color: var(--pl-blue); }
+
+  .tab-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; flex-wrap: wrap; }
+  .win[data-variant="d"] .tab-bar { border-radius: 999px; padding: 6px 12px; }
+  .tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .tab { padding: 5px 11px; border-radius: 8px; font-size: 12px; color: var(--pl-mute); cursor: pointer; }
+  .tab.active { background: var(--pl-chip-on); color: var(--pl-blue); font-weight: 600; }
+  .win[data-variant="d"] .tab { border-radius: 999px; }
+  .win[data-variant="d"] .tab.active {
+    background: var(--dsh-pill-bg); color: var(--pl-head-strong); box-shadow: var(--dsh-pill-shadow);
+  }
+  .mode-chips {
+    display: inline-flex; padding: 3px; border-radius: 999px;
+    background: color-mix(in srgb, var(--pl-input) 42%, transparent);
+    border: 1px solid var(--pl-stroke-soft); gap: 2px;
+  }
+  .chip {
+    border: 0; background: transparent; color: var(--pl-mute); padding: 4px 10px;
+    border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .chip.active { background: var(--pl-chip-on); color: var(--pl-blue); }
+  .win[data-variant="d"] .chip.active {
+    background: var(--dsh-pill-bg); color: var(--pl-head-strong); box-shadow: var(--dsh-pill-shadow);
+  }
+
+  .floating-pill { display: none; align-self: center; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 999px; margin-bottom: -4px; z-index: 5; }
+
+  .stage-card { flex: 1; padding: 20px 26px; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+  .update-pill {
+    position: absolute; top: 14px; right: 16px; z-index: 4;
+    display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px 6px 12px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--pl-card) 68%, transparent);
+    border: 1px solid color-mix(in srgb, var(--pl-green) 45%, transparent);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.28); font-size: 12px; color: var(--pl-head);
+    backdrop-filter: blur(18px);
+  }
+  .win[data-variant="d"] .update-pill {
+    border: 0; box-shadow: var(--dsh-rim), 0 8px 24px rgba(0,0,0,0.26);
+  }
+  .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pl-green); box-shadow: 0 0 10px var(--pl-green); }
+
+  .md-wrap { max-width: 760px; width: 100%; margin: 0 auto; }
+  .md-h1 { font-size: 24px; font-weight: 700; color: var(--pl-head-strong); margin: 4px 0 10px; }
+  .md-meta {
+    display: inline-flex; flex-wrap: wrap; gap: 10px; padding: 7px 12px; border-radius: 10px;
+    background: var(--pl-hover); border: 1px solid var(--pl-stroke-soft);
+    font-size: 12px; color: var(--pl-mute); margin-bottom: 14px;
+  }
+  .md-alert {
+    border-left: 3px solid var(--pl-link);
+    background: color-mix(in srgb, var(--pl-link) 11%, transparent);
+    padding: 9px 13px; border-radius: 0 12px 12px 0; margin: 12px 0; font-size: 13px; line-height: 1.6;
+  }
+  .md-alert strong { color: var(--pl-link); }
+  .md-p { font-size: 14px; line-height: 1.72; color: var(--pl-head); margin: 8px 0; }
+  .md-p a, .md-link { color: var(--pl-link); text-decoration: none; border-bottom: 1px dashed var(--pl-link); }
+  .md-code {
+    background: var(--pl-code-bg); border: 1px solid var(--pl-stroke-soft);
+    border-radius: 12px; padding: 11px 14px;
+    font-family: Consolas, "Cascadia Mono", monospace; font-size: 12.5px; line-height: 1.55; margin: 12px 0; overflow-x: auto;
+  }
+  .md-code .kw { color: var(--pl-blue); font-weight: 600; }
+  .md-code .str { color: var(--pl-link); }
+  .md-code .cm { color: var(--pl-mute-dim); }
+  .md-diagram {
+    display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+    padding: 14px; border-radius: 14px; background: var(--pl-code-bg);
+    border: 1px solid var(--pl-stroke-soft); margin: 12px 0; font-size: 12px;
+  }
+  .dg-node {
+    padding: 7px 12px; border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--pl-blue) 40%, transparent);
+    background: color-mix(in srgb, var(--pl-blue) 12%, transparent);
+    color: var(--pl-head-strong); font-weight: 600;
+  }
+  .dg-arrow { color: var(--pl-mute); font-weight: 700; }
+
+  .split-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; flex: 1; }
+  .editor-pane {
+    background: var(--pl-code-bg); border: 1px solid var(--pl-stroke-soft);
+    border-radius: 12px; padding: 12px 14px; font-family: Consolas, monospace;
+    font-size: 12.5px; line-height: 1.65; color: var(--pl-head); white-space: pre-wrap;
+  }
+  .diff-bar { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--pl-stroke-soft); font-size: 12px; }
+  .diff-line { font-family: Consolas, monospace; font-size: 12.5px; padding: 3px 10px; border-radius: 6px; margin: 2px 0; display: flex; gap: 10px; }
+  .diff-line.add { background: var(--pl-add-bg); color: var(--pl-add-fg); }
+  .diff-line.del { background: var(--pl-del-bg); color: var(--pl-del-fg); text-decoration: line-through; }
+  .diff-line.ctx { color: var(--pl-mute); }
+
+  .outline { width: 192px; flex-shrink: 0; padding: 12px; display: flex; flex-direction: column; gap: 5px; }
+  .toc-item { font-size: 12px; color: var(--pl-mute); padding: 5px 10px; border-radius: 8px; cursor: pointer; }
+  .toc-item.active { background: var(--pl-select); color: var(--pl-blue); font-weight: 600; }
+  .win[data-variant="d"] .toc-item { border-radius: 999px; }
+  .win[data-variant="d"] .toc-item.active { background: var(--dsh-pill-bg); color: var(--pl-head-strong); box-shadow: var(--dsh-pill-shadow); }
+  .toc-item.sub { padding-left: 18px; }
+
+  .statusbar {
+    position: relative; z-index: 2; height: 30px; display: flex; align-items: center;
+    justify-content: space-between; padding: 0 14px; font-size: 12px; color: var(--pl-mute);
+    background: color-mix(in srgb, var(--pl-top) 20%, transparent);
+    border-top: 1px solid var(--pl-stroke-soft);
+  }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px;
+    border-radius: 999px; background: var(--pl-secondary); font-family: Consolas, monospace; font-size: 12px;
+  }
+
+  .win[data-variant="b"] .sidebar, .win[data-variant="b"] .outline, .win[data-variant="b"] .tab-bar { display: none; }
+  .win[data-variant="b"] .rail { display: flex; }
+  .win[data-variant="b"] .floating-pill { display: inline-flex; }
+  .win[data-variant="b"] .stage-card { padding: 30px 44px; }
+
+  .win[data-variant="c"] .metrics-strip { display: grid; }
+  .win[data-variant="c"] .outline { width: 176px; }
+  .win[data-variant="c"] .sidebar { width: 216px; }
+
+  .view-read, .view-split, .view-diff { display: none; }
+  .win[data-mode="read"] .view-read { display: block; }
+  .win[data-mode="split"] .view-split { display: grid; }
+  .win[data-mode="diff"] .view-diff { display: block; }
+
+  .compare { margin-top: 14px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .cmp-card {
+    padding: 13px 14px; border-radius: 12px;
+    background: var(--card, #111a27); border: 1px solid var(--border, rgba(148,180,220,0.14));
+    font-size: 12px; line-height: 1.55; cursor: pointer; transition: all 140ms ease;
+  }
+  .cmp-card:hover { transform: translateY(-2px); border-color: #6E9BE8; }
+  .cmp-card.active { border-color: #6E9BE8; box-shadow: 0 0 0 1px #6E9BE8; }
+  .cmp-card h4 { margin: 0 0 5px; font-size: 13.5px; color: var(--foreground, #fff); }
+  .cmp-card p { margin: 0; color: var(--muted-foreground, #9bb2c5); }
+
+  @media (max-width: 960px) {
+    .outline, .metrics-strip { display: none !important; }
+    .compare { grid-template-columns: 1fr 1fr; }
+    .split-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 600px) { .compare { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="controls">
+    <div class="ctrl-group">
+      <span class="ctrl-label">风格方案</span>
+      <button class="seg-btn active" data-set-variant="d">★ D · DSH Aqua 液态玻璃</button>
+      <button class="seg-btn" data-set-variant="a">A · Protocol Lab 玻璃</button>
+      <button class="seg-btn" data-set-variant="b">B · 极简阅读舱</button>
+      <button class="seg-btn" data-set-variant="c">C · Agent 审阅台</button>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">主题</span>
+      <button class="seg-btn active" data-set-theme="night">夜间</button>
+      <button class="seg-btn" data-set-theme="day">日间</button>
+      <button class="seg-btn" data-set-theme="eyecare">护眼</button>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">视图</span>
+      <button class="seg-btn active" data-set-mode="read">阅读</button>
+      <button class="seg-btn" data-set-mode="split">分屏</button>
+      <button class="seg-btn" data-set-mode="diff">Diff</button>
+    </div>
+    <div class="ctrl-group">
+      <button class="seg-btn active" id="toggle-glass">毛玻璃：开</button>
+      <button class="seg-btn active" id="toggle-wall">透壁纸：开</button>
+    </div>
+  </div>
+
+  <div class="variant-info">
+    <div>
+      <span class="variant-title" id="v-title">方案 D · DSH Aqua 液态玻璃（真实采样自本机 DSH）</span>
+      <span class="variant-badge" id="v-badge">你最喜欢</span>
+    </div>
+    <div class="variant-desc" id="v-desc">超通透低雾度液态玻璃（frost 14%、blur 20px）、Apple 式内外高光描边（--dsh-aqua-rim）、胶囊选中态与暖橙链接点缀（#FFA26B）。</div>
+  </div>
+
+  <div class="stage" id="stage" data-theme="night" data-glass="on" data-wall="rich" data-variant-active="d">
+    <div class="win" id="win" data-variant="d" data-mode="read">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+      <div class="orb orb-3"></div>
+
+      <div class="titlebar">
+        <div class="tb-brand">
+          <div class="logo-sq">M</div>
+          <span>MarkDownReader</span>
+          <span class="tb-doc">/ docs / plan-ui-glass-redesign.md</span>
+        </div>
+        <div class="win-controls">
+          <button class="wc-btn">─</button>
+          <button class="wc-btn">□</button>
+          <button class="wc-btn close">✕</button>
+        </div>
+      </div>
+
+      <div class="win-body">
+        <aside class="rail glass">
+          <button class="rail-btn active">📁</button>
+          <button class="rail-btn">🔍</button>
+          <button class="rail-btn">☰</button>
+          <button class="rail-btn">±</button>
+          <div style="flex:1"></div>
+          <button class="rail-btn">◐</button>
+        </aside>
+
+        <aside class="sidebar glass">
+          <div class="eyebrow">MARKDOWN READER</div>
+          <div class="ws-select">
+            <span>📁 MarkDownReader</span>
+            <span style="color:var(--pl-mute)">▾</span>
+          </div>
+          <input class="search-box" placeholder="过滤文件或 Ctrl+P 快开…" />
+          <div class="tree-list">
+            <div class="tree-item">▾ docs</div>
+            <div class="tree-item indent">📄 github-research.md</div>
+            <div class="tree-item indent">📄 plan-mvp.md</div>
+            <div class="tree-item indent active">
+              📄 plan-ui-glass.md
+              <span class="tree-dot"></span>
+            </div>
+            <div class="tree-item">▸ scripts</div>
+            <div class="tree-item">▸ src</div>
+            <div class="tree-item">📄 README.md</div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn-sec" style="flex:1;justify-content:center;">+ 新建</button>
+            <button class="btn-sec" style="flex:1;justify-content:center;">⌕ 搜索</button>
+          </div>
+        </aside>
+
+        <div class="main-col">
+          <div class="metrics-strip">
+            <div class="metric-card glass"><div class="eyebrow">WORKSPACE</div><div class="metric-val blue">3 根目录</div></div>
+            <div class="metric-card glass"><div class="eyebrow">AGENT UPDATES</div><div class="metric-val green">+6 / -1 行</div></div>
+            <div class="metric-card glass"><div class="eyebrow">ENCODING</div><div class="metric-val">UTF-8 · LF</div></div>
+            <div class="metric-card glass"><div class="eyebrow">MODE</div><div class="metric-val">离线直启</div></div>
+          </div>
+
+          <div class="tab-bar glass">
+            <div class="tabs">
+              <div class="tab active">plan-ui-glass.md</div>
+              <div class="tab">plan-mvp.md</div>
+              <div class="tab">README.md</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div class="mode-chips">
+                <button class="chip active" data-set-mode="read">阅读</button>
+                <button class="chip" data-set-mode="split">分屏</button>
+                <button class="chip" data-set-mode="diff">Diff</button>
+              </div>
+              <button class="btn-sec accent" data-set-mode="diff">± Diff</button>
+              <button class="btn-primary">保存</button>
+            </div>
+          </div>
+
+          <div class="floating-pill glass">
+            <button class="chip active" data-set-mode="read">阅读</button>
+            <button class="chip" data-set-mode="split">分屏</button>
+            <button class="chip" data-set-mode="diff">Diff</button>
+            <span style="width:1px;height:16px;background:var(--pl-stroke-soft);margin:0 2px;"></span>
+            <button class="btn-sec" style="height:26px;padding:0 9px;">⌘P 快开</button>
+            <button class="btn-primary" style="height:26px;padding:0 11px;">保存</button>
+          </div>
+
+          <main class="stage-card glass paper-glass">
+            <div class="update-pill">
+              <span class="pulse-dot"></span>
+              <span>Agent 已更新 <strong style="color:var(--pl-green)">+6</strong> / <strong style="color:var(--pl-danger)">-1</strong></span>
+              <button class="btn-sec accent" style="height:22px;padding:0 8px;font-size:12px;" data-set-mode="diff">查看 Diff</button>
+            </div>
+
+            <div class="view-read md-wrap">
+              <div class="eyebrow">DOCUMENT / OFFLINE PREVIEW</div>
+              <h1 class="md-h1">MarkDownReader · 液态玻璃阅读体验</h1>
+              <div class="md-meta">
+                <span>mode: Standalone .exe</span>
+                <span>frost: 14% · blur: 20px</span>
+                <span>accent: <span class="md-link">#FFA26B</span></span>
+              </div>
+              <div class="md-alert">
+                <strong>TIP：</strong>双击 <code>MarkDownReader.exe</code> 离线直启，内嵌 <code>wwwroot</code> 兜底资源，无需任何 Vite 或后台服务。
+              </div>
+              <p class="md-p">
+                DSH Aqua 采用更通透的低雾度液态玻璃：背景光影柔和透出，选中行使用 <span class="md-link">圆角胶囊 + 双层内高光描边</span>，文字配轻微 halo 阴影保证阅读锐利，比浓重磨砂更耐看。
+              </p>
+              <div class="md-diagram">
+                <div class="dg-node">Win11 Acrylic</div>
+                <span class="dg-arrow">→</span>
+                <div class="dg-node">低雾度透光</div>
+                <span class="dg-arrow">→</span>
+                <div class="dg-node">镜面内高光边</div>
+                <span class="dg-arrow">→</span>
+                <div class="dg-node">高对比正文</div>
+              </div>
+              <pre class="md-code"><span class="cm">// 采样自本机 DSH 当前 Aqua 主题核心参数</span>
+<span class="kw">--dsh-aqua-blur</span>: <span class="str">20px</span>;   <span class="kw">--dsh-aqua-frost</span>: <span class="str">0.14</span>;
+<span class="kw">--dsw-alias-link</span>: <span class="str">#FFA26B</span>; <span class="kw">--dsw-accent</span>: <span class="str">#6E9BE8</span>;</pre>
+            </div>
+
+            <div class="view-split split-grid">
+              <div class="editor-pane"># MarkDownReader · 液态玻璃
+
+> [!TIP]
+> 双击 MarkDownReader.exe 离线直启，零服务依赖。
+
+- [x] 低雾度 Aqua 液态玻璃（blur 20px）
+- [x] 胶囊选中态 + 镜面内高光边
+- [x] 暖橙链接 #FFA26B + 冷静蓝主色 #6E9BE8
+- [ ] 导出 PDF 自动还原纯白纸面</div>
+              <div class="md-wrap" style="margin:0;">
+                <h2 style="margin:0 0 8px;font-size:18px;color:var(--pl-head-strong);">MarkDownReader · 液态玻璃</h2>
+                <div class="md-alert"><strong>TIP：</strong>双击 <code>MarkDownReader.exe</code> 离线直启，零服务依赖。</div>
+                <p class="md-p" style="font-size:13px;">☑ 低雾度 Aqua 液态玻璃（blur 20px）<br/>☑ 胶囊选中态 + 镜面内高光边<br/>☑ 暖橙链接 #FFA26B + 冷静蓝主色 #6E9BE8<br/>☐ 导出 PDF 自动还原纯白纸面</p>
+              </div>
+            </div>
+
+            <div class="view-diff md-wrap">
+              <div class="diff-bar">
+                <span><strong>外部变更对比</strong> · <span style="color:var(--pl-green)">+6</span> / <span style="color:var(--pl-danger)">-1</span> 行</span>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn-sec" style="height:26px;">↑ 上一处</button>
+                  <button class="btn-sec" style="height:26px;">↓ 下一处</button>
+                  <button class="btn-sec" style="height:26px;" data-set-mode="read">退出 Diff</button>
+                </div>
+              </div>
+              <div class="diff-line ctx"><span>12</span><span>## 玻璃风格</span></div>
+              <div class="diff-line del"><span>13</span><span>- 使用浓重科技青渐变描边。</span></div>
+              <div class="diff-line add"><span>13</span><span>+ 改用 DSH Aqua 液态玻璃（frost 14%、blur 20px）。</span></div>
+              <div class="diff-line add"><span>14</span><span>+ 选中项与顶栏按钮采用圆角胶囊 + 双层镜面内高光。</span></div>
+              <div class="diff-line add"><span>15</span><span>+ 链接点缀色改为暖橙 #FFA26B，主强调冷静蓝 #6E9BE8。</span></div>
+            </div>
+          </main>
+        </div>
+
+        <aside class="outline glass">
+          <div class="eyebrow">OUTLINE</div>
+          <div class="toc-item active">液态玻璃阅读体验</div>
+          <div class="toc-item sub">免服务直启</div>
+          <div class="toc-item sub">Aqua 高光描边</div>
+          <div class="toc-item sub">色彩点缀</div>
+          <div class="toc-item">验收标准</div>
+        </aside>
+      </div>
+
+      <div class="statusbar">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="status-pill"><span class="pulse-dot" style="width:6px;height:6px;"></span>已同步</span>
+          <span>d:\MarkDownReader\docs\plan-ui-glass-redesign.md</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;font-family:Consolas,monospace;">
+          <span>UTF-8 · LF</span>
+          <span>100%</span>
+          <span>独立直启</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="compare">
+    <div class="cmp-card active" data-set-variant="d">
+      <h4>★ D · DSH Aqua 液态玻璃</h4>
+      <p>直接采样自你本机 DSH 当前主题：超通透低雾度、镜面高光胶囊、冷静蓝 <code>#6E9BE8</code> + 暖橙链接 <code>#FFA26B</code>，最轻盈耐看。</p>
+    </div>
+    <div class="cmp-card" data-set-variant="a">
+      <h4>A · Protocol Lab 玻璃卡</h4>
+      <p>青→蓝渐变（<code>#35E0C8 → #3D8BFF</code>）、深海实验室对比感更强，当前 DSH 正在按这一版收尾 <code>#29</code>。</p>
+    </div>
+    <div class="cmp-card" data-set-variant="b">
+      <h4>B · 极简阅读舱</h4>
+      <p>58px 图标导轨 + 顶部悬浮药丸栏，阅读面积最大化，适合纯看长文档。</p>
+    </div>
+    <div class="cmp-card" data-set-variant="c">
+      <h4>C · Agent 审阅台</h4>
+      <p>顶部多一行 4 张状态指标卡，最有控制台仪表盘气质，适合高频盯 Agent 改稿。</p>
+    </div>
+  </div>
+</div>
+
+<script>
+  const meta = {
+    d: {
+      title: '方案 D · DSH Aqua 液态玻璃（真实采样自本机 DSH）',
+      badge: '你最喜欢',
+      desc: '超通透低雾度液态玻璃（frost 14%、blur 20px）、Apple 式内外高光描边（--dsh-aqua-rim）、胶囊选中态与暖橙链接点缀（#FFA26B）。',
+    },
+    a: {
+      title: '方案 A · Protocol Lab 悬浮玻璃（当前 DSH 正在做 #29）',
+      badge: '实验室青蓝',
+      desc: '青→蓝渐变主按钮与深海实验室对比，三栏悬浮圆角卡，功能一屏直达。',
+    },
+    b: {
+      title: '方案 B · 极简阅读舱',
+      badge: '沉浸阅读',
+      desc: '侧栏折叠为 58px 图标导轨、顶部悬浮药丸工具条，正文字幅更宽阔，适合长时间阅读长文。',
+    },
+    c: {
+      title: '方案 C · Agent 审阅台',
+      badge: '效率控制台',
+      desc: '顶部增加 4 张轻量状态指标卡（根目录/变更行数/编码/模式），适合高频审阅 Agent 输出。',
+    },
+  };
+
+  const stage = document.getElementById('stage');
+  const win = document.getElementById('win');
+
+  function setVariant(v) {
+    win.dataset.variant = v;
+    stage.dataset.variantActive = v;
+    document.getElementById('v-title').textContent = meta[v].title;
+    document.getElementById('v-badge').textContent = meta[v].badge;
+    document.getElementById('v-desc').textContent = meta[v].desc;
+    document.querySelectorAll('[data-set-variant]').forEach(el => {
+      el.classList.toggle('active', el.dataset.setVariant === v);
+    });
+  }
+  function setTheme(t) {
+    stage.dataset.theme = t;
+    document.querySelectorAll('[data-set-theme]').forEach(el => {
+      el.classList.toggle('active', el.dataset.setTheme === t);
+    });
+  }
+  function setMode(m) {
+    win.dataset.mode = m;
+    document.querySelectorAll('[data-set-mode]').forEach(el => {
+      if (el.classList.contains('seg-btn') || el.classList.contains('chip')) {
+        el.classList.toggle('active', el.dataset.setMode === m);
+      }
+    });
+  }
+
+  document.querySelectorAll('[data-set-variant]').forEach(el => el.addEventListener('click', () => setVariant(el.dataset.setVariant)));
+  document.querySelectorAll('[data-set-theme]').forEach(el => el.addEventListener('click', () => setTheme(el.dataset.setTheme)));
+  document.querySelectorAll('[data-set-mode]').forEach(el => el.addEventListener('click', () => setMode(el.dataset.setMode)));
+
+  const glassBtn = document.getElementById('toggle-glass');
+  glassBtn.addEventListener('click', () => {
+    const next = stage.dataset.glass === 'on' ? 'off' : 'on';
+    stage.dataset.glass = next;
+    glassBtn.textContent = next === 'on' ? '毛玻璃：开' : '毛玻璃：关';
+    glassBtn.classList.toggle('active', next === 'on');
+  });
+  const wallBtn = document.getElementById('toggle-wall');
+  wallBtn.addEventListener('click', () => {
+    const next = stage.dataset.wall === 'rich' ? 'plain' : 'rich';
+    stage.dataset.wall = next;
+    wallBtn.textContent = next === 'rich' ? '透壁纸：开' : '透壁纸：关';
+    wallBtn.classList.toggle('active', next === 'rich');
+  });
+</script>
+</body>
+</html>

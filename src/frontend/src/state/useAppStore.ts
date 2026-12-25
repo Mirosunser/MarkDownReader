@@ -1,0 +1,1514 @@
+import { create } from 'zustand';
+import { HostError, invoke, isConflictError, onHostEvent } from '../bridge/host';
+import type {
+  AppInitResult,
+  AppearanceSettings,
+  DiffOverride,
+  Encoding,
+  FileNode,
+  FsChangedPayload,
+  Heading,
+  InitialPath,
+  PendingExternal,
+  PersistedStateV1,
+  ReadFileResult,
+  RevealRequest,
+  SettingsCategory,
+  SidebarTab,
+  SplitLayout,
+  Tab,
+  Theme,
+  ToastMessage,
+  UpdateNotice,
+  ViewMode,
+  WallpaperItem,
+  WriteFileResult,
+} from '../types';
+import {
+  DEFAULT_APPEARANCE,
+  applyAppearanceDom,
+  mapDefaultViewMode,
+  migrateAppearance,
+  normalizeAppearance,
+  resolveTheme,
+} from '../data/appearance';
+import { countLineChanges } from '../utils/diff';
+import {
+  basename,
+  dirname,
+  isSubPath,
+  isTextFile,
+  normalizePath,
+  pathKey,
+} from '../utils/path';
+
+const DEFAULT_SIDEBAR_WIDTH = 288;
+const MIN_SIDEBAR_WIDTH = 210;
+const MAX_SIDEBAR_WIDTH = 520;
+const MIN_FONT_SIZE = 12;
+const MAX_FONT_SIZE = 24;
+const DEFAULT_FONT_SIZE = 16;
+const PERSIST_DEBOUNCE = 450;
+
+let toastSequence = 0;
+let persistTimer: number | null = null;
+let lastPersistSignature = '';
+
+export interface OpenFileOptions {
+  rootPath?: string;
+  anchor?: string;
+  line?: number;
+  column?: number;
+  query?: string;
+  quiet?: boolean;
+}
+
+export interface AppStore {
+  initialized: boolean;
+  initError: string | null;
+  roots: string[];
+  currentRoot: string | null;
+  tabs: Tab[];
+  activeTabByRoot: Record<string, string>;
+  theme: Theme;
+  glassEnabled: boolean;
+  acrylicEnabled: boolean;
+  appearance: AppearanceSettings;
+  wallpapers: WallpaperItem[];
+  settingsOpen: boolean;
+  settingsCategory: SettingsCategory;
+  systemTheme: Theme;
+  viewMode: ViewMode;
+  splitLayout: SplitLayout;
+  readerEditEnabled: boolean;
+  sidebarWidth: number;
+  sidebarOpen: boolean;
+  outlineOpen: boolean;
+  fontSize: number;
+  onlyMarkdown: boolean;
+  scrollByFile: Record<string, number>;
+  headings: Heading[];
+  pendingAnchor: { tabId: string; anchor: string; nonce: number } | null;
+  revealRequest: RevealRequest | null;
+  diffOpen: boolean;
+  diffOverride: DiffOverride | null;
+  quickOpenOpen: boolean;
+  sidebarTab: SidebarTab;
+  searchFocusNonce: number;
+  treeVersion: number;
+  exporting: boolean;
+  toasts: ToastMessage[];
+
+  init: () => Promise<void>;
+  openFile: (path: string, options?: OpenFileOptions) => Promise<Tab | null>;
+  closeTab: (id: string) => void;
+  setActiveTab: (id: string) => void;
+  switchRoot: (root: string) => Promise<void>;
+  addRoot: (path: string, activate?: boolean) => Promise<boolean>;
+  pickAndAddRoot: () => Promise<void>;
+  removeRoot: (root: string) => Promise<void>;
+  setTabContent: (id: string, content: string) => void;
+  saveTab: (id?: string) => Promise<boolean>;
+  refreshTabFromDisk: (id: string) => Promise<void>;
+  acceptDiskVersion: (id: string) => void;
+  keepLocalEdits: (id: string) => void;
+  dismissNotice: (id: string) => void;
+  openDiff: () => boolean;
+  openConflictDiff: (id: string) => boolean;
+  closeDiff: () => void;
+  setViewMode: (mode: ViewMode) => void;
+  setSplitLayout: (layout: SplitLayout) => void;
+  setReaderEditEnabled: (enabled: boolean) => void;
+  toggleReaderEdit: () => void;
+  setTheme: (theme: Theme) => void;
+  setGlassEnabled: (enabled: boolean) => Promise<void>;
+  setFontSize: (size: number) => void;
+  openSettings: () => void;
+  closeSettings: () => void;
+  setSettingsCategory: (category: SettingsCategory) => void;
+  updateAppearance: (patch: Partial<AppearanceSettings>) => Promise<void>;
+  resetAppearance: () => Promise<void>;
+  setSystemTheme: (theme: Theme) => void;
+  refreshWallpapers: () => Promise<void>;
+  importWallpaper: (kind: 'image' | 'video') => Promise<void>;
+  deleteWallpaper: (id: string) => Promise<void>;
+  setOnlyMarkdown: (onlyMarkdown: boolean) => void;
+  toggleSidebar: () => void;
+  setSidebarOpen: (open: boolean) => void;
+  setSidebarWidth: (width: number) => void;
+  toggleOutline: () => void;
+  setOutlineOpen: (open: boolean) => void;
+  setHeadings: (headings: Heading[]) => void;
+  setPendingAnchorFromLink: (tabId: string, anchor: string) => void;
+  clearPendingAnchor: (nonce: number) => void;
+  clearRevealRequest: (nonce: number) => void;
+  setScrollRatio: (path: string, ratio: number) => void;
+  setQuickOpenOpen: (open: boolean) => void;
+  setSidebarTab: (tab: SidebarTab) => void;
+  requestSearchFocus: () => void;
+  bumpTree: () => void;
+  setExporting: (exporting: boolean) => void;
+  showToast: (message: string, type?: ToastMessage['type']) => void;
+  dismissToast: (id: number) => void;
+  handleFsChanged: (payload: FsChangedPayload) => Promise<void>;
+  handleOpenPaths: (paths: string[]) => Promise<void>;
+  handleRenameResult: (oldPath: string, newPath: string, isDirectory: boolean) => Promise<void>;
+  handleDeleteResult: (path: string, isDirectory: boolean) => Promise<void>;
+}
+
+export function isTabDirty(tab: Tab | null | undefined): boolean {
+  return Boolean(tab && tab.content !== tab.savedContent);
+}
+
+export function selectActiveTab(state: {
+  tabs: Tab[];
+  currentRoot: string | null;
+  activeTabByRoot: Record<string, string>;
+}): Tab | null {
+  if (!state.currentRoot) return null;
+  const id = state.activeTabByRoot[pathKey(state.currentRoot)];
+  return state.tabs.find((tab) => tab.id === id) ?? null;
+}
+
+export function tabsForRoot(tabs: Tab[], root: string | null): Tab[] {
+  if (!root) return [];
+  const key = pathKey(root);
+  return tabs.filter((tab) => pathKey(tab.rootPath) === key);
+}
+
+export function findRootForPath(roots: string[], path: string): string | null {
+  let best: string | null = null;
+  for (const root of roots) {
+    if (isSubPath(root, path) && (!best || root.length > best.length)) best = root;
+  }
+  return best;
+}
+
+function normalizeRoots(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of input) {
+    if (typeof entry !== 'string' || !entry.trim()) continue;
+    const normalized = normalizePath(entry);
+    const key = pathKey(normalized);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(normalized);
+  }
+  return out;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function isTheme(value: unknown): value is Theme {
+  return value === 'light' || value === 'dark' || value === 'sepia';
+}
+
+function isViewMode(value: unknown): value is ViewMode {
+  return value === 'reader' || value === 'split' || value === 'source';
+}
+
+function makeTab(rootPath: string, data: ReadFileResult): Tab {
+  const path = normalizePath(data.path);
+  return {
+    id: `tab-${pathKey(path)}`,
+    path,
+    rootPath: normalizePath(rootPath),
+    name: basename(path),
+    content: data.content,
+    savedContent: data.content,
+    encoding: data.encoding,
+    eol: data.eol,
+    sha256: data.sha256,
+    size: data.size,
+    mtimeMs: data.mtimeMs,
+    prevSnapshot: null,
+    pendingExternal: null,
+    notice: null,
+    missing: false,
+  };
+}
+
+function remapPrefix(path: string, oldPrefix: string, newPrefix: string): string {
+  const oldP = normalizePath(oldPrefix);
+  const newP = normalizePath(newPrefix);
+  if (pathKey(path) === pathKey(oldP)) return newP;
+  if (isSubPath(oldP, path)) {
+    const suffix = normalizePath(path).slice(oldP.length);
+    return normalizePath(`${newP}${suffix}`);
+  }
+  return path;
+}
+
+function remapScrollKey(key: string, oldKey: string, newKey: string, isDirectory: boolean): string {
+  if (key === oldKey) return newKey;
+  if (isDirectory && key.startsWith(`${oldKey}\\`)) return `${newKey}${key.slice(oldKey.length)}`;
+  return key;
+}
+
+function pushToast(message: string, type: ToastMessage['type'] = 'info'): void {
+  const id = ++toastSequence;
+  const state = useAppStore.getState();
+  useAppStore.setState({
+    toasts: [...state.toasts.slice(-3), { id, message, type }],
+  });
+  window.setTimeout(
+    () => useAppStore.getState().dismissToast(id),
+    type === 'error' ? 6500 : 3800,
+  );
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof HostError) return error.message;
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+function buildPersisted(state: AppStore): PersistedStateV1 {
+  return {
+    version: 1,
+    roots: state.roots,
+    currentRoot: state.currentRoot,
+    tabs: state.tabs.map((tab) => ({ path: tab.path, rootPath: tab.rootPath })),
+    activeTabByRoot: state.activeTabByRoot,
+    theme: state.theme,
+    glassEnabled: state.glassEnabled,
+    appearance: state.appearance,
+    viewMode: state.viewMode,
+    sidebarWidth: state.sidebarWidth,
+    sidebarOpen: state.sidebarOpen,
+    outlineOpen: state.outlineOpen,
+    fontSize: state.fontSize,
+    onlyMarkdown: state.onlyMarkdown,
+    scrollByFile: state.scrollByFile,
+  };
+}
+
+async function reloadExternalTab(tabId: string): Promise<void> {
+  const initial = useAppStore.getState().tabs.find((tab) => tab.id === tabId);
+  if (!initial) return;
+  let data: ReadFileResult;
+  try {
+    data = await invoke<ReadFileResult>('fs.readFile', { path: initial.path });
+  } catch (error) {
+    const current = useAppStore.getState().tabs.find((tab) => tab.id === tabId);
+    if (!current) return;
+    const message = errorText(error);
+    if (/不存在|找不到|not found|does not exist|Could not find/i.test(message)) {
+      markTabMissing(tabId, '文件已从磁盘删除或移动。');
+    }
+    return;
+  }
+  const current = useAppStore.getState().tabs.find((tab) => tab.id === tabId);
+  if (!current || pathKey(current.path) !== pathKey(initial.path)) return;
+  if (current.sha256 === data.sha256 && !current.missing) return;
+
+  const dirty = current.content !== current.savedContent;
+  if (!dirty) {
+    const changed = current.content !== data.content;
+    const stats = changed ? countLineChanges(current.content, data.content) : { added: 0, removed: 0 };
+    useAppStore.setState((state) => ({
+      tabs: state.tabs.map((tab) => {
+        if (tab.id !== tabId) return tab;
+        const notice: UpdateNotice | null | undefined = changed
+          ? { kind: 'updated', added: stats.added, removed: stats.removed }
+          : tab.missing
+            ? null
+            : tab.notice;
+        return {
+          ...tab,
+          content: data.content,
+          savedContent: data.content,
+          encoding: data.encoding,
+          eol: data.eol,
+          sha256: data.sha256,
+          size: data.size,
+          mtimeMs: data.mtimeMs,
+          prevSnapshot: changed ? tab.content : tab.prevSnapshot,
+          pendingExternal: null,
+          missing: false,
+          notice,
+        };
+      }),
+    }));
+    return;
+  }
+
+  if (current.pendingExternal?.sha256 === data.sha256) return;
+  const pending: PendingExternal = {
+    content: data.content,
+    sha256: data.sha256,
+    size: data.size,
+    mtimeMs: data.mtimeMs,
+    encoding: data.encoding,
+    eol: data.eol,
+  };
+  const stats = countLineChanges(current.savedContent, data.content);
+  useAppStore.setState((state) => ({
+    tabs: state.tabs.map((tab) =>
+      tab.id === tabId
+        ? {
+            ...tab,
+            pendingExternal: pending,
+            notice: {
+              kind: 'conflict',
+              added: stats.added,
+              removed: stats.removed,
+              message: '磁盘文件已被外部修改',
+            },
+          }
+        : tab,
+    ),
+  }));
+}
+
+function markTabMissing(tabId: string, message: string): void {
+  useAppStore.setState((state) => ({
+    tabs: state.tabs.map((tab) =>
+      tab.id === tabId
+        ? {
+            ...tab,
+            missing: true,
+            pendingExternal: null,
+            notice: { kind: 'deleted', added: 0, removed: 0, message },
+          }
+        : tab,
+    ),
+  }));
+}
+
+export const useAppStore = create<AppStore>()((set, get) => ({
+  initialized: false,
+  initError: null,
+  roots: [],
+  currentRoot: null,
+  tabs: [],
+  activeTabByRoot: {},
+  theme: 'dark',
+  glassEnabled: true,
+  acrylicEnabled: false,
+  appearance: DEFAULT_APPEARANCE,
+  wallpapers: [],
+  settingsOpen: false,
+  settingsCategory: 'appearance',
+  systemTheme: 'dark',
+  viewMode: 'reader',
+  splitLayout: 'parallel',
+  readerEditEnabled: false,
+  sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
+  sidebarOpen: true,
+  outlineOpen: true,
+  fontSize: DEFAULT_FONT_SIZE,
+  onlyMarkdown: true,
+  scrollByFile: {},
+  headings: [],
+  pendingAnchor: null,
+  revealRequest: null,
+  diffOpen: false,
+  diffOverride: null,
+  quickOpenOpen: false,
+  sidebarTab: 'files',
+  searchFocusNonce: 0,
+  treeVersion: 0,
+  exporting: false,
+  toasts: [],
+
+  async init() {
+    if (get().initialized) return;
+    try {
+      const initData = await invoke<AppInitResult>('app.getInit');
+      const raw: Partial<PersistedStateV1> =
+        initData.state && typeof initData.state === 'object'
+          ? (initData.state as Partial<PersistedStateV1>)
+          : {};
+      const roots = normalizeRoots(raw.roots);
+      const systemTheme: Theme = initData.systemTheme === 'light' ? 'light' : 'dark';
+      let appearance = migrateAppearance(raw.appearance, {
+        theme: raw.theme,
+        glassEnabled: raw.glassEnabled,
+        contentFontSize: (raw as { contentFontSize?: unknown }).contentFontSize ?? raw.fontSize,
+      });
+      const theme: Theme = resolveTheme(appearance.themeMode, systemTheme);
+      const glassEnabled = appearance.glassEnabled;
+      const acrylicEnabled = initData.acrylicEnabled === true;
+      const viewMode: ViewMode = isViewMode(raw.viewMode) ? raw.viewMode : mapDefaultViewMode(appearance.defaultViewMode);
+      const sidebarWidth = clamp(
+        typeof raw.sidebarWidth === 'number' ? raw.sidebarWidth : DEFAULT_SIDEBAR_WIDTH,
+        MIN_SIDEBAR_WIDTH,
+        MAX_SIDEBAR_WIDTH,
+      );
+      const fontSize = appearance.contentFontSize;
+      let currentRoot: string | null =
+        typeof raw.currentRoot === 'string'
+          ? (roots.find((root) => pathKey(root) === pathKey(raw.currentRoot as string)) ?? null)
+          : null;
+      if (!currentRoot) currentRoot = roots[0] ?? null;
+
+      const tabs: Tab[] = [];
+      if (Array.isArray(raw.tabs)) {
+        for (const entry of raw.tabs) {
+          if (!entry || typeof entry.path !== 'string') continue;
+          const path = normalizePath(entry.path);
+          if (!path || tabs.some((tab) => pathKey(tab.path) === pathKey(path))) continue;
+          let rootPath =
+            typeof entry.rootPath === 'string'
+              ? normalizePath(entry.rootPath)
+              : (findRootForPath(roots, path) ?? dirname(path));
+          if (!roots.some((root) => pathKey(root) === pathKey(rootPath))) {
+            const alternative = findRootForPath(roots, path);
+            if (!alternative) continue;
+            rootPath = alternative;
+          }
+          if (!isSubPath(rootPath, path)) continue;
+          try {
+            const data = await invoke<ReadFileResult>('fs.readFile', { path });
+            tabs.push(makeTab(rootPath, data));
+          } catch {
+            // Persisted tab no longer exists or is unreadable; silently skip it.
+          }
+        }
+      }
+
+      const rawActive =
+        raw.activeTabByRoot && typeof raw.activeTabByRoot === 'object' ? raw.activeTabByRoot : {};
+      const activeTabByRoot: Record<string, string> = {};
+      for (const root of roots) {
+        const key = pathKey(root);
+        const wanted = rawActive[key];
+        const rootTabs = tabs.filter((tab) => pathKey(tab.rootPath) === key);
+        if (typeof wanted === 'string' && rootTabs.some((tab) => tab.id === wanted)) {
+          activeTabByRoot[key] = wanted;
+        } else if (rootTabs.length > 0) {
+          activeTabByRoot[key] = rootTabs[0].id;
+        }
+      }
+
+      const scrollByFile: Record<string, number> = {};
+      if (raw.scrollByFile && typeof raw.scrollByFile === 'object') {
+        for (const [key, value] of Object.entries(raw.scrollByFile)) {
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            scrollByFile[key] = clamp(value, 0, 1);
+          }
+        }
+      }
+
+      let wallpapers: WallpaperItem[] = [];
+      try {
+        const listed = await invoke<WallpaperItem[]>('wallpaper.list');
+        wallpapers = Array.isArray(listed) ? listed : [];
+      } catch (error) {
+        console.warn('wallpaper.list failed', error);
+      }
+      if (
+        appearance.selectedWallpaperId &&
+        !wallpapers.some((item) => item.id === appearance.selectedWallpaperId)
+      ) {
+        appearance = normalizeAppearance({ ...appearance, selectedWallpaperId: null, bgSource: 'fluid' });
+      }
+      if (appearance.bgSource !== 'fluid' && !appearance.selectedWallpaperId) {
+        appearance = normalizeAppearance({ ...appearance, bgSource: 'fluid' });
+      }
+
+      applyAppearanceDom(appearance, theme, acrylicEnabled);
+      set({
+        roots,
+        currentRoot,
+        tabs,
+        activeTabByRoot,
+        theme,
+        glassEnabled,
+        acrylicEnabled,
+        appearance,
+        wallpapers,
+        systemTheme,
+        viewMode,
+        sidebarWidth,
+        sidebarOpen: typeof raw.sidebarOpen === 'boolean' ? raw.sidebarOpen : true,
+        outlineOpen: typeof raw.outlineOpen === 'boolean' ? raw.outlineOpen : true,
+        fontSize,
+        onlyMarkdown: typeof raw.onlyMarkdown === 'boolean' ? raw.onlyMarkdown : true,
+        scrollByFile,
+      });
+
+      // Command-line paths take precedence over the persisted workspace selection.
+      const initialPaths: InitialPath[] = Array.isArray(initData.initialPaths)
+        ? initData.initialPaths
+        : [];
+      let cliCurrent: string | null = null;
+      const cliFiles: string[] = [];
+      for (const item of initialPaths) {
+        if (!item || typeof item.path !== 'string') continue;
+        const absolute = normalizePath(item.path);
+        if (!absolute) continue;
+        // A CLI file that lives inside an already-favourited root must not add a
+        // nested duplicate root for its directory. Prefer the deepest existing root.
+        const dir = item.isDirectory ? absolute : (findRootForPath(get().roots, absolute) ?? dirname(absolute));
+        if (!get().roots.some((root) => pathKey(root) === pathKey(dir))) {
+          set((state) => ({ roots: [...state.roots, dir] }));
+        }
+        cliCurrent = dir;
+        if (!item.isDirectory) cliFiles.push(absolute);
+      }
+      if (cliCurrent) set({ currentRoot: cliCurrent });
+
+      // Make sure the backend path policy knows every root (including CLI-added ones).
+      const allowedRoots = get().roots;
+      if (allowedRoots.length > 0) {
+        try {
+          await invoke('workspace.setRoots', { roots: allowedRoots });
+        } catch (error) {
+          console.warn('workspace.setRoots failed', error);
+        }
+      }
+
+      for (const file of cliFiles) {
+        await get().openFile(file, { quiet: true });
+      }
+
+      let finalRoot = get().currentRoot;
+      if (cliCurrent && cliFiles.length === 0) finalRoot = cliCurrent;
+      if (finalRoot && !get().roots.some((root) => pathKey(root) === pathKey(finalRoot as string))) {
+        finalRoot = get().roots[0] ?? null;
+      }
+      if (finalRoot !== get().currentRoot) set({ currentRoot: finalRoot });
+      if (finalRoot) {
+        try {
+          await invoke('watcher.watchRoot', { rootPath: finalRoot });
+        } catch (error) {
+          console.warn('watcher.watchRoot failed', error);
+        }
+      }
+      try {
+        await invoke('app.setTheme', { theme: get().theme });
+      } catch (error) {
+        console.warn('app.setTheme failed', error);
+      }
+      applyAppearanceDom(get().appearance, get().theme, get().acrylicEnabled);
+      lastPersistSignature = JSON.stringify(buildPersisted(get()));
+      set({ initialized: true, initError: null });
+    } catch (error) {
+      console.error('Initialisation failed', error);
+      set({ initialized: true, initError: errorText(error) });
+    }
+  },
+
+  async openFile(rawPath, options = {}) {
+    const path = normalizePath(rawPath);
+    if (!path) return null;
+    let state = get();
+    let existing = state.tabs.find((tab) => pathKey(tab.path) === pathKey(path));
+    if (existing) {
+      const previousActive = selectActiveTab(state);
+      const root = existing.rootPath;
+      const rootChanged = pathKey(state.currentRoot ?? '') !== pathKey(root);
+      set((current) => ({
+        currentRoot: root,
+        activeTabByRoot: { ...current.activeTabByRoot, [pathKey(root)]: existing!.id },
+        headings: previousActive?.id === existing!.id ? current.headings : [],
+        diffOpen: previousActive?.id === existing!.id ? current.diffOpen : false,
+        diffOverride: previousActive?.id === existing!.id ? current.diffOverride : null,
+      }));
+      if (rootChanged) {
+        try {
+          await invoke('watcher.watchRoot', { rootPath: root });
+        } catch (error) {
+          pushToast(`监听目录失败：${errorText(error)}`, 'error');
+        }
+      }
+      if (options.anchor) set({ pendingAnchor: { tabId: existing.id, anchor: options.anchor, nonce: Date.now() } });
+      if (options.line || options.query) {
+        set({
+          revealRequest: {
+            path: existing.path,
+            line: options.line,
+            column: options.column,
+            query: options.query,
+            nonce: Date.now(),
+          },
+        });
+      }
+      return existing;
+    }
+
+    let rootPath = options.rootPath
+      ? normalizePath(options.rootPath)
+      : findRootForPath(state.roots, path);
+    try {
+      if (!rootPath) {
+        rootPath = dirname(path);
+        if (!get().roots.some((root) => pathKey(root) === pathKey(rootPath as string))) {
+          set((current) => ({ roots: [...current.roots, rootPath as string] }));
+          await invoke('workspace.setRoots', { roots: get().roots });
+        }
+      }
+      const data = await invoke<ReadFileResult>('fs.readFile', { path });
+      state = get();
+      existing = state.tabs.find((tab) => pathKey(tab.path) === pathKey(path));
+      if (existing) {
+        set((current) => ({
+          currentRoot: existing!.rootPath,
+          activeTabByRoot: { ...current.activeTabByRoot, [pathKey(existing!.rootPath)]: existing!.id },
+        }));
+        return existing;
+      }
+      const dataPath = normalizePath(data.path);
+      const actualRoot = findRootForPath(get().roots, dataPath) ?? rootPath;
+      const tab = makeTab(actualRoot, data);
+      const previousRoot = get().currentRoot;
+      set((current) => ({
+        tabs: [...current.tabs, tab],
+        currentRoot: actualRoot,
+        activeTabByRoot: { ...current.activeTabByRoot, [pathKey(actualRoot)]: tab.id },
+        headings: [],
+        diffOpen: false,
+        diffOverride: null,
+      }));
+      if (pathKey(previousRoot ?? '') !== pathKey(actualRoot)) {
+        try {
+          await invoke('watcher.watchRoot', { rootPath: actualRoot });
+        } catch (error) {
+          pushToast(`监听目录失败：${errorText(error)}`, 'error');
+        }
+      }
+      if (options.anchor) set({ pendingAnchor: { tabId: tab.id, anchor: options.anchor, nonce: Date.now() } });
+      if (options.line || options.query) {
+        set({
+          revealRequest: {
+            path: tab.path,
+            line: options.line,
+            column: options.column,
+            query: options.query,
+            nonce: Date.now(),
+          },
+        });
+      }
+      return tab;
+    } catch (error) {
+      if (!options.quiet) pushToast(`无法打开文件：${errorText(error)}`, 'error');
+      return null;
+    }
+  },
+
+  closeTab(id) {
+    const state = get();
+    const index = state.tabs.findIndex((tab) => tab.id === id);
+    if (index < 0) return;
+    const tab = state.tabs[index];
+    const rootKey = pathKey(tab.rootPath);
+    const wasActive = state.activeTabByRoot[rootKey] === id;
+    const remaining = state.tabs.filter((item) => item.id !== id);
+    const activeMap = { ...state.activeTabByRoot };
+    if (wasActive) {
+      const siblings = state.tabs.filter((item) => pathKey(item.rootPath) === rootKey);
+      const position = siblings.findIndex((item) => item.id === id);
+      const next = siblings[position + 1] ?? siblings[position - 1];
+      if (next && remaining.some((item) => item.id === next.id)) activeMap[rootKey] = next.id;
+      else delete activeMap[rootKey];
+    }
+    set({
+      tabs: remaining,
+      activeTabByRoot: activeMap,
+      headings: wasActive ? [] : state.headings,
+      diffOpen: wasActive ? false : state.diffOpen,
+      diffOverride: wasActive ? null : state.diffOverride,
+    });
+  },
+
+  setActiveTab(id) {
+    const state = get();
+    const tab = state.tabs.find((item) => item.id === id);
+    if (!tab) return;
+    const rootChanged = pathKey(state.currentRoot ?? '') !== pathKey(tab.rootPath);
+    const previous = selectActiveTab(state);
+    set((current) => ({
+      currentRoot: tab.rootPath,
+      activeTabByRoot: { ...current.activeTabByRoot, [pathKey(tab.rootPath)]: id },
+      headings: previous?.id === id ? current.headings : [],
+      diffOpen: previous?.id === id ? current.diffOpen : false,
+      diffOverride: previous?.id === id ? current.diffOverride : null,
+    }));
+    if (rootChanged) {
+      void invoke('watcher.watchRoot', { rootPath: tab.rootPath }).catch((error) => {
+        pushToast(`监听目录失败：${errorText(error)}`, 'error');
+      });
+    }
+  },
+
+  async switchRoot(root) {
+    const normalized = normalizePath(root);
+    const state = get();
+    if (!state.roots.some((item) => pathKey(item) === pathKey(normalized))) return;
+    const key = pathKey(normalized);
+    const rootTabs = state.tabs.filter((tab) => pathKey(tab.rootPath) === key);
+    let active = state.activeTabByRoot[key];
+    if (!active || !rootTabs.some((tab) => tab.id === active)) active = rootTabs[0]?.id;
+    set((current) => ({
+      currentRoot: normalized,
+      activeTabByRoot: active
+        ? { ...current.activeTabByRoot, [key]: active }
+        : current.activeTabByRoot,
+      headings: [],
+      diffOpen: false,
+      diffOverride: null,
+    }));
+    try {
+      await invoke('watcher.watchRoot', { rootPath: normalized });
+    } catch (error) {
+      pushToast(`监听目录失败：${errorText(error)}`, 'error');
+    }
+  },
+
+  async addRoot(path, activate = true) {
+    const normalized = normalizePath(path);
+    if (!normalized) return false;
+    const state = get();
+    if (!state.roots.some((root) => pathKey(root) === pathKey(normalized))) {
+      set({ roots: [...state.roots, normalized] });
+      try {
+        await invoke('workspace.setRoots', { roots: get().roots });
+      } catch (error) {
+        pushToast(`无法添加根目录：${errorText(error)}`, 'error');
+        return false;
+      }
+    }
+    if (activate) await get().switchRoot(normalized);
+    else set((current) => ({ treeVersion: current.treeVersion + 1 }));
+    return true;
+  },
+
+  async pickAndAddRoot() {
+    try {
+      const picked = await invoke<string | null>('dialog.pickFolder');
+      if (picked) await get().addRoot(picked, true);
+    } catch (error) {
+      pushToast(`选择文件夹失败：${errorText(error)}`, 'error');
+    }
+  },
+
+  async removeRoot(root) {
+    const normalized = normalizePath(root);
+    const key = pathKey(normalized);
+    const state = get();
+    const remainingTabs = state.tabs.filter((tab) => pathKey(tab.rootPath) !== key);
+    const removedTabs = state.tabs.filter((tab) => pathKey(tab.rootPath) === key);
+    const remainingRoots = state.roots.filter((item) => pathKey(item) !== key);
+    const activeMap = { ...state.activeTabByRoot };
+    delete activeMap[key];
+    let currentRoot = state.currentRoot;
+    const rootWasCurrent = pathKey(currentRoot ?? '') === key;
+    if (rootWasCurrent) {
+      currentRoot = remainingRoots[0] ?? null;
+      if (currentRoot && !activeMap[pathKey(currentRoot)]) {
+        const rootTabs = remainingTabs.filter(
+          (tab) => pathKey(tab.rootPath) === pathKey(currentRoot as string),
+        );
+        if (rootTabs[0]) activeMap[pathKey(currentRoot)] = rootTabs[0].id;
+      }
+    }
+    const scrollByFile = { ...state.scrollByFile };
+    for (const tab of removedTabs) delete scrollByFile[pathKey(tab.path)];
+    set({
+      roots: remainingRoots,
+      tabs: remainingTabs,
+      activeTabByRoot: activeMap,
+      currentRoot,
+      scrollByFile,
+      headings: rootWasCurrent ? [] : state.headings,
+      diffOpen: rootWasCurrent ? false : state.diffOpen,
+      diffOverride: rootWasCurrent ? null : state.diffOverride,
+    });
+    try {
+      await invoke('workspace.setRoots', { roots: remainingRoots });
+      if (currentRoot) await invoke('watcher.watchRoot', { rootPath: currentRoot });
+      else await invoke('watcher.stop');
+    } catch (error) {
+      console.warn('removeRoot backend sync failed', error);
+    }
+  },
+
+  setTabContent(id, content) {
+    set((state) => {
+      const current = state.tabs.find((tab) => tab.id === id);
+      if (!current || current.content === content) return state;
+      return {
+        tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, content } : tab)),
+      };
+    });
+  },
+
+  async saveTab(id) {
+    const state = get();
+    const tab = id ? state.tabs.find((item) => item.id === id) : selectActiveTab(state);
+    if (!tab) return false;
+    if (tab.content === tab.savedContent) return true;
+    const savedText = tab.content;
+    const baseBefore = tab.savedContent;
+    try {
+      const result = await invoke<WriteFileResult>('fs.writeFile', {
+        path: tab.path,
+        content: savedText,
+        encoding: tab.encoding,
+        eol: tab.eol,
+        baseSha256: tab.sha256 || null,
+      });
+      set((current) => ({
+        tabs: current.tabs.map((item) =>
+          item.id === tab.id
+            ? {
+                ...item,
+                savedContent: savedText,
+                prevSnapshot: baseBefore,
+                sha256: result.sha256,
+                size: result.size,
+                mtimeMs: result.mtimeMs,
+                encoding: result.encoding,
+                eol: result.eol,
+                savedAt: Date.now(),
+                missing: false,
+                pendingExternal: null,
+                notice:
+                  item.notice && item.notice.kind !== 'conflict' ? null : item.notice,
+              }
+            : item,
+        ),
+      }));
+      pushToast('已保存', 'success');
+      return true;
+    } catch (error) {
+      if (isConflictError(error)) {
+        pushToast('磁盘文件已被外部修改，正在载入新版本供你比较，不会覆盖你的编辑。', 'error');
+        await reloadExternalTab(tab.id);
+      } else {
+        pushToast(`保存失败：${errorText(error)}`, 'error');
+      }
+      return false;
+    }
+  },
+
+  async refreshTabFromDisk(id) {
+    await reloadExternalTab(id);
+  },
+
+  acceptDiskVersion(id) {
+    const state = get();
+    const tab = state.tabs.find((item) => item.id === id);
+    if (!tab?.pendingExternal) return;
+    const pending = tab.pendingExternal;
+    set((current) => ({
+      tabs: current.tabs.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              content: pending.content,
+              savedContent: pending.content,
+              prevSnapshot: item.content,
+              encoding: pending.encoding,
+              eol: pending.eol,
+              sha256: pending.sha256,
+              size: pending.size,
+              mtimeMs: pending.mtimeMs,
+              pendingExternal: null,
+              notice: null,
+              missing: false,
+            }
+          : item,
+      ),
+    }));
+    pushToast('已载入磁盘版本', 'success');
+  },
+
+  keepLocalEdits(id) {
+    const state = get();
+    const tab = state.tabs.find((item) => item.id === id);
+    if (!tab?.pendingExternal) return;
+    const pending = tab.pendingExternal;
+    set((current) => ({
+      tabs: current.tabs.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              sha256: pending.sha256,
+              mtimeMs: pending.mtimeMs,
+              size: pending.size,
+              pendingExternal: null,
+              notice: null,
+            }
+          : item,
+      ),
+    }));
+    pushToast('已保留你的编辑；下次保存将写入磁盘。', 'info');
+  },
+
+  dismissNotice(id) {
+    set((state) => ({
+      tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, notice: null } : tab)),
+    }));
+  },
+
+  openDiff() {
+    const tab = selectActiveTab(get());
+    if (!tab) {
+      pushToast('没有打开的文件', 'info');
+      return false;
+    }
+    if (tab.prevSnapshot === null) {
+      pushToast('暂无变更记录', 'info');
+      return false;
+    }
+    set({ diffOpen: true, diffOverride: null });
+    return true;
+  },
+
+  openConflictDiff(id) {
+    const tab = get().tabs.find((item) => item.id === id);
+    if (!tab?.pendingExternal) {
+      if (tab?.notice?.kind === 'updated') return get().openDiff();
+      pushToast('暂无可对比的磁盘版本', 'info');
+      return false;
+    }
+    set({
+      diffOpen: true,
+      diffOverride: {
+        before: tab.content,
+        after: tab.pendingExternal.content,
+        beforeLabel: '我的编辑（未保存）',
+        afterLabel: '磁盘版本',
+      },
+    });
+    return true;
+  },
+
+  closeDiff() {
+    set({ diffOpen: false, diffOverride: null });
+  },
+
+  setViewMode(mode) {
+    set({ viewMode: mode, diffOpen: false, diffOverride: null });
+  },
+
+  setSplitLayout(layout) {
+    set({ splitLayout: layout });
+  },
+
+  setReaderEditEnabled(enabled) {
+    set({ readerEditEnabled: enabled });
+  },
+
+  toggleReaderEdit() {
+    set((state) => ({ readerEditEnabled: !state.readerEditEnabled }));
+  },
+
+  setTheme(theme) {
+    void get().updateAppearance({ themeMode: theme });
+  },
+
+  async setGlassEnabled(enabled) {
+    const before = get().glassEnabled;
+    await get().updateAppearance({ glassEnabled: enabled });
+    if (get().glassEnabled === enabled && enabled !== before) {
+      pushToast(
+        enabled
+          ? get().acrylicEnabled
+            ? '毛玻璃已开启'
+            : '毛玻璃已开启；系统 Acrylic 不可用，已回退为实色光晕背景'
+          : '毛玻璃已关闭，已切换为实色光晕背景',
+        'info',
+      );
+    }
+  },
+
+  setFontSize(size) {
+    const clamped = clamp(Math.round(size), MIN_FONT_SIZE, MAX_FONT_SIZE);
+    const next = normalizeAppearance({ ...get().appearance, contentFontSize: clamped });
+    set({ fontSize: next.contentFontSize, appearance: next });
+    applyAppearanceDom(next, get().theme, get().acrylicEnabled);
+  },
+
+  async updateAppearance(patch) {
+    const previous = get().appearance;
+    const next = normalizeAppearance({ ...previous, ...patch });
+    const previousTheme = get().theme;
+    const resolved = resolveTheme(next.themeMode, get().systemTheme);
+    const glassChanged = next.glassEnabled !== previous.glassEnabled;
+    const viewChanged = patch.defaultViewMode !== undefined && next.defaultViewMode !== previous.defaultViewMode;
+    set({
+      appearance: next,
+      theme: resolved,
+      glassEnabled: next.glassEnabled,
+      fontSize: next.contentFontSize,
+      ...(viewChanged ? { viewMode: mapDefaultViewMode(next.defaultViewMode) } : {}),
+    });
+    applyAppearanceDom(next, resolved, get().acrylicEnabled);
+    if (resolved !== previousTheme) {
+      try {
+        await invoke('app.setTheme', { theme: resolved });
+      } catch (error) {
+        console.warn('app.setTheme failed', error);
+      }
+    }
+    if (glassChanged) {
+      try {
+        const response = await invoke<{ enabled?: boolean; acrylicEnabled?: boolean } | boolean>(
+          'app.setGlassEnabled',
+          { enabled: next.glassEnabled },
+        );
+        const acrylicEnabled =
+          typeof response === 'object' && response !== null
+            ? response.acrylicEnabled === true
+            : get().acrylicEnabled;
+        set({ acrylicEnabled });
+        applyAppearanceDom(get().appearance, get().theme, acrylicEnabled);
+      } catch (error) {
+        const reverted = normalizeAppearance({ ...next, glassEnabled: previous.glassEnabled });
+        set({ appearance: reverted, glassEnabled: previous.glassEnabled });
+        applyAppearanceDom(reverted, get().theme, get().acrylicEnabled);
+        pushToast(`切换毛玻璃失败：${errorText(error)}`, 'error');
+      }
+    }
+  },
+
+  async resetAppearance() {
+    await get().updateAppearance({ ...DEFAULT_APPEARANCE });
+    pushToast('外观设置已还原为默认值', 'success');
+  },
+
+  setSystemTheme(theme) {
+    if (get().systemTheme === theme) return;
+    set({ systemTheme: theme });
+    if (get().appearance.themeMode === 'system') {
+      const resolved = resolveTheme('system', theme);
+      if (resolved !== get().theme) {
+        set({ theme: resolved });
+        applyAppearanceDom(get().appearance, resolved, get().acrylicEnabled);
+        void invoke('app.setTheme', { theme: resolved }).catch((error) => {
+          console.warn('app.setTheme failed', error);
+        });
+      }
+    }
+  },
+
+  openSettings() {
+    set({ settingsOpen: true });
+  },
+
+  closeSettings() {
+    set({ settingsOpen: false });
+  },
+
+  setSettingsCategory(category) {
+    set({ settingsCategory: category });
+  },
+
+  async refreshWallpapers() {
+    try {
+      const listed = await invoke<WallpaperItem[]>('wallpaper.list');
+      const wallpapers = Array.isArray(listed) ? listed : [];
+      set({ wallpapers });
+      const appearance = get().appearance;
+      if (
+        appearance.selectedWallpaperId &&
+        !wallpapers.some((item) => item.id === appearance.selectedWallpaperId)
+      ) {
+        await get().updateAppearance({ selectedWallpaperId: null, bgSource: 'fluid' });
+      }
+    } catch (error) {
+      console.warn('wallpaper.list failed', error);
+    }
+  },
+
+  async importWallpaper(kind) {
+    try {
+      const method = kind === 'image' ? 'wallpaper.pickAndImportImage' : 'wallpaper.pickAndImportVideo';
+      const item = await invoke<WallpaperItem | null>(method);
+      if (!item) return;
+      await get().refreshWallpapers();
+      if (!get().wallpapers.some((entry) => entry.id === item.id)) {
+        set((state) => ({ wallpapers: [...state.wallpapers, item] }));
+      }
+      await get().updateAppearance({ selectedWallpaperId: item.id, bgSource: kind });
+      pushToast(
+        kind === 'image' ? `已导入图片壁纸：${item.name}` : `已导入视频壁纸：${item.name}`,
+        'success',
+      );
+    } catch (error) {
+      pushToast(`导入壁纸失败：${errorText(error)}`, 'error');
+    }
+  },
+
+  async deleteWallpaper(id) {
+    try {
+      await invoke('wallpaper.delete', { id });
+      set((state) => ({ wallpapers: state.wallpapers.filter((item) => item.id !== id) }));
+      if (get().appearance.selectedWallpaperId === id) {
+        await get().updateAppearance({ selectedWallpaperId: null, bgSource: 'fluid' });
+      }
+      pushToast('已删除壁纸', 'success');
+    } catch (error) {
+      pushToast(`删除壁纸失败：${errorText(error)}`, 'error');
+    }
+  },
+
+  setOnlyMarkdown(onlyMarkdown) {
+    set({ onlyMarkdown });
+    set((state) => ({ treeVersion: state.treeVersion + 1 }));
+  },
+
+  toggleSidebar() {
+    set((state) => ({ sidebarOpen: !state.sidebarOpen }));
+  },
+
+  setSidebarOpen(open) {
+    set({ sidebarOpen: open });
+  },
+
+  setSidebarWidth(width) {
+    set({ sidebarWidth: clamp(Math.round(width), MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH) });
+  },
+
+  toggleOutline() {
+    set((state) => ({ outlineOpen: !state.outlineOpen }));
+  },
+
+  setOutlineOpen(open) {
+    set({ outlineOpen: open });
+  },
+
+  setHeadings(headings) {
+    set((state) => {
+      if (
+        state.headings.length === headings.length &&
+        state.headings.every(
+          (heading, index) =>
+            heading.id === headings[index].id &&
+            heading.text === headings[index].text &&
+            heading.level === headings[index].level,
+        )
+      ) {
+        return state;
+      }
+      return { headings };
+    });
+  },
+
+  setPendingAnchorFromLink(tabId, anchor) {
+    set({ pendingAnchor: { tabId, anchor, nonce: Date.now() } });
+  },
+
+  clearPendingAnchor(nonce) {
+    set((state) =>
+      state.pendingAnchor?.nonce === nonce ? { pendingAnchor: null } : state,
+    );
+  },
+
+  clearRevealRequest(nonce) {
+    set((state) => (state.revealRequest?.nonce === nonce ? { revealRequest: null } : state));
+  },
+
+  setScrollRatio(path, ratio) {
+    const key = pathKey(path);
+    const value = clamp(ratio, 0, 1);
+    set((state) => {
+      const previous = state.scrollByFile[key];
+      if (typeof previous === 'number' && Math.abs(previous - value) < 0.0005) return state;
+      return { scrollByFile: { ...state.scrollByFile, [key]: value } };
+    });
+  },
+
+  setQuickOpenOpen(open) {
+    set({ quickOpenOpen: open });
+  },
+
+  setSidebarTab(tab) {
+    set({ sidebarTab: tab });
+  },
+
+  requestSearchFocus() {
+    set((state) => ({
+      sidebarOpen: true,
+      sidebarTab: 'search',
+      searchFocusNonce: state.searchFocusNonce + 1,
+    }));
+  },
+
+  bumpTree() {
+    set((state) => ({ treeVersion: state.treeVersion + 1 }));
+  },
+
+  setExporting(exporting) {
+    set({ exporting });
+  },
+
+  showToast(message, type = 'info') {
+    pushToast(message, type);
+  },
+
+  dismissToast(id) {
+    set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }));
+  },
+
+  async handleFsChanged(payload) {
+    if (!payload || typeof payload.path !== 'string') return;
+    get().bumpTree();
+    if (!get().appearance.autoReloadExternal) return;
+    const kind = payload.kind;
+    const path = normalizePath(payload.path);
+    if (kind === 'rescan') {
+      const state = get();
+      for (const tab of state.tabs) {
+        if (!state.currentRoot || isSubPath(state.currentRoot, tab.path)) {
+          await reloadExternalTab(tab.id);
+        }
+      }
+      return;
+    }
+    if (kind === 'renamed' && payload.oldPath) {
+      const oldPath = normalizePath(payload.oldPath);
+      const affected = get()
+        .tabs.filter((tab) =>
+          payload.isDirectory ? isSubPath(oldPath, tab.path) : pathKey(tab.path) === pathKey(oldPath),
+        )
+        .map((tab) => tab.id);
+      await get().handleRenameResult(oldPath, path, Boolean(payload.isDirectory));
+      for (const id of affected) await reloadExternalTab(id);
+      return;
+    }
+    if (kind === 'deleted' || payload.exists === false) {
+      const affected = get().tabs.filter((tab) =>
+        payload.isDirectory ? isSubPath(path, tab.path) : pathKey(tab.path) === pathKey(path),
+      );
+      if (affected.length > 0) {
+        for (const tab of affected) {
+          markTabMissing(tab.id, '文件已从磁盘删除或移动。');
+        }
+      }
+      return;
+    }
+    if (kind === 'created' || kind === 'changed') {
+      if (payload.isDirectory) return;
+      const affected = get().tabs.filter((tab) => pathKey(tab.path) === pathKey(path));
+      for (const tab of affected) {
+        if (tab.sha256 !== payload.sha256 || tab.missing) {
+          await reloadExternalTab(tab.id);
+        }
+      }
+    }
+  },
+
+  async handleOpenPaths(paths) {
+    if (!Array.isArray(paths) || paths.length === 0) return;
+    let classified: Array<{ path: string; isDirectory: boolean; exists: boolean }> = [];
+    try {
+      classified = await invoke('app.classifyPaths', { paths });
+    } catch {
+      classified = paths.map((path) => ({
+        path: normalizePath(path),
+        isDirectory: !isTextFile(path),
+        exists: true,
+      }));
+    }
+    for (const item of classified) {
+      if (!item.exists) continue;
+      if (item.isDirectory) {
+        await get().addRoot(item.path, true);
+      } else if (isTextFile(item.path)) {
+        await get().openFile(item.path);
+      } else {
+        pushToast(`仅支持打开 Markdown / 文本文件或文件夹：${basename(item.path)}`, 'info');
+      }
+    }
+  },
+
+  async handleRenameResult(rawOldPath, rawNewPath, isDirectory) {
+    const oldPath = normalizePath(rawOldPath);
+    const newPath = normalizePath(rawNewPath);
+    if (!oldPath || !newPath || pathKey(oldPath) === pathKey(newPath) && oldPath === newPath) return;
+    const oldKey = pathKey(oldPath);
+    const newKey = pathKey(newPath);
+    const before = get();
+    const rootChanged =
+      before.roots.some((root) =>
+        isDirectory ? isSubPath(oldPath, root) : pathKey(root) === oldKey,
+      ) ||
+      before.tabs.some((tab) =>
+        isDirectory ? isSubPath(oldPath, tab.path) : pathKey(tab.path) === oldKey,
+      );
+    void rootChanged;
+
+    set((state) => {
+      const mapPath = (path: string) =>
+        isDirectory
+          ? remapPrefix(path, oldPath, newPath)
+          : pathKey(path) === oldKey
+            ? normalizePath(`${dirname(path)}\\${basename(newPath)}`)
+            : path;
+      const roots = state.roots.map(mapPath);
+      const currentRoot = state.currentRoot ? mapPath(state.currentRoot) : null;
+      const tabs = state.tabs.map((tab) => {
+        const matches = isDirectory ? isSubPath(oldPath, tab.path) : pathKey(tab.path) === oldKey;
+        if (!matches) return tab;
+        const nextPath = mapPath(tab.path);
+        const nextRoot = mapPath(tab.rootPath);
+        return { ...tab, path: nextPath, rootPath: nextRoot, name: basename(nextPath) };
+      });
+      const activeTabByRoot: Record<string, string> = {};
+      for (const [key, value] of Object.entries(state.activeTabByRoot)) {
+        activeTabByRoot[remapScrollKey(key, oldKey, newKey, isDirectory)] = value;
+      }
+      const scrollByFile: Record<string, number> = {};
+      for (const [key, value] of Object.entries(state.scrollByFile)) {
+        scrollByFile[remapScrollKey(key, oldKey, newKey, isDirectory)] = value;
+      }
+      const revealRequest = state.revealRequest
+        ? { ...state.revealRequest, path: mapPath(state.revealRequest.path) }
+        : null;
+      const pendingAnchor = state.pendingAnchor
+        ? {
+            ...state.pendingAnchor,
+            tabId: tabs.find((tab) => tab.id === state.pendingAnchor!.tabId)?.id ?? state.pendingAnchor.tabId,
+          }
+        : null;
+      return { roots, currentRoot, tabs, activeTabByRoot, scrollByFile, revealRequest, pendingAnchor };
+    });
+
+    const after = get();
+    try {
+      if (JSON.stringify(before.roots) !== JSON.stringify(after.roots)) {
+        await invoke('workspace.setRoots', { roots: after.roots });
+      }
+      if (after.currentRoot && pathKey(before.currentRoot ?? '') !== pathKey(after.currentRoot)) {
+        await invoke('watcher.watchRoot', { rootPath: after.currentRoot });
+      }
+    } catch (error) {
+      console.warn('rename backend sync failed', error);
+    }
+  },
+
+  async handleDeleteResult(rawPath, isDirectory) {
+    const path = normalizePath(rawPath);
+    const key = pathKey(path);
+    const before = get();
+    set((state) => {
+      const matchesTab = (tab: Tab) =>
+        isDirectory ? isSubPath(path, tab.path) : pathKey(tab.path) === key;
+      const removed = state.tabs.filter(matchesTab);
+      const tabs = state.tabs.filter((tab) => !matchesTab(tab));
+      const roots = state.roots.filter((root) =>
+        isDirectory ? !isSubPath(path, root) : pathKey(root) !== key,
+      );
+      let currentRoot = state.currentRoot;
+      const activeTabByRoot = { ...state.activeTabByRoot };
+      const activeRemoved = removed.some(
+        (tab) => activeTabByRoot[pathKey(tab.rootPath)] === tab.id,
+      );
+      const activeBeforeDelete = state.currentRoot
+        ? activeTabByRoot[pathKey(state.currentRoot)]
+        : undefined;
+      const wasActive = removed.some((tab) => tab.id === activeBeforeDelete);
+      const currentRootRemoved =
+        currentRoot !== null &&
+        !roots.some((root) => pathKey(root) === pathKey(currentRoot as string));
+      if (activeRemoved) {
+        for (const tab of removed) {
+          const rootKey = pathKey(tab.rootPath);
+          if (activeTabByRoot[rootKey] === tab.id) delete activeTabByRoot[rootKey];
+        }
+        // Pick a remaining tab for roots that still have tabs after deletion.
+        for (const rootKey of Object.keys(activeTabByRoot)) {
+          if (activeTabByRoot[rootKey]) continue;
+          const rootTabs = tabs.filter((tab) => pathKey(tab.rootPath) === rootKey);
+          if (rootTabs.length > 0) activeTabByRoot[rootKey] = rootTabs[0].id;
+        }
+      }
+      if (currentRootRemoved) {
+        currentRoot = roots[0] ?? null;
+        if (currentRoot && !activeTabByRoot[pathKey(currentRoot)]) {
+          const rootTabs = tabs.filter(
+            (tab) => pathKey(tab.rootPath) === pathKey(currentRoot as string),
+          );
+          if (rootTabs[0]) activeTabByRoot[pathKey(currentRoot)] = rootTabs[0].id;
+        }
+      }
+      const scrollByFile = { ...state.scrollByFile };
+      for (const tab of removed) delete scrollByFile[pathKey(tab.path)];
+      return {
+        roots,
+        tabs,
+        activeTabByRoot,
+        currentRoot,
+        scrollByFile,
+        headings: wasActive ? [] : state.headings,
+        diffOpen: wasActive ? false : state.diffOpen,
+        diffOverride: wasActive ? null : state.diffOverride,
+      };
+    });
+    const after = get();
+    try {
+      if (JSON.stringify(before.roots) !== JSON.stringify(after.roots)) {
+        await invoke('workspace.setRoots', { roots: after.roots });
+      }
+      if (pathKey(before.currentRoot ?? '') !== pathKey(after.currentRoot ?? '')) {
+        if (after.currentRoot) await invoke('watcher.watchRoot', { rootPath: after.currentRoot });
+        else await invoke('watcher.stop');
+      }
+    } catch (error) {
+      console.warn('delete backend sync failed', error);
+    }
+  },
+}));
+
+// Debounced state persistence owned by the store so UI components do not need to know about it.
+useAppStore.subscribe((state) => {
+  if (!state.initialized) return;
+  const snapshot = buildPersisted(state);
+  const signature = JSON.stringify(snapshot);
+  if (signature === lastPersistSignature) return;
+  if (persistTimer !== null) window.clearTimeout(persistTimer);
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    const current = buildPersisted(useAppStore.getState());
+    const currentSignature = JSON.stringify(current);
+    if (currentSignature === lastPersistSignature) return;
+    lastPersistSignature = currentSignature;
+    void invoke('state.save', { state: current }).catch((error) => {
+      console.warn('state.save failed', error);
+    });
+  }, PERSIST_DEBOUNCE);
+});
+
+export async function flushPersistedState(): Promise<void> {
+  const state = useAppStore.getState();
+  if (!state.initialized) return;
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  const snapshot = buildPersisted(state);
+  const signature = JSON.stringify(snapshot);
+  if (signature === lastPersistSignature) return;
+  lastPersistSignature = signature;
+  try {
+    await invoke('state.save', { state: snapshot });
+  } catch (error) {
+    console.warn('state.save failed during flush', error);
+  }
+}
+
+/**
+ * Installs host-pushed event handlers exactly once. Called from main.tsx.
+ */
+export function installHostEventListeners(): void {
+  onHostEvent<FsChangedPayload>('fs:changed', (payload) => {
+    void useAppStore.getState().handleFsChanged(payload);
+  });
+  onHostEvent<{ paths: string[] }>('app:openPaths', (payload) => {
+    void useAppStore.getState().handleOpenPaths(payload?.paths ?? []);
+  });
+  onHostEvent('app:closeRequested', () => {
+    window.dispatchEvent(new CustomEvent('mdr:close-requested'));
+  });
+}
+
+export type { Encoding, FileNode, Heading, Theme, ViewMode };

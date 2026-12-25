@@ -1,0 +1,882 @@
+/* ==========================================================================
+   MarkDownReader — Lab Glass design tokens + base reset
+   --------------------------------------------------------------------------
+   Loaded before markdown.css / app.css.
+
+   Protocol Lab mapping (state keys stay compatible with state.json):
+     dark  -> Night   (deep-sea teal -> blue glass, default)
+     light -> Day     (mineral white / teal glass)
+     sepia -> EyeCare (cream silk + olive glass)
+
+   The `--pl-*` colour / font / space / radius / motion / alpha tokens below are
+   copied 1:1 from Protocol Lab's `tokens.css` for the three themes we ship.
+   A few clearly-marked `--pl-*` app extensions follow (warning, alerts, text
+   secondary, link, hover blue) because Protocol Lab's WPF palette does not
+   need them. Everything else in app.css / markdown.css consumes either
+   `--pl-*` roles or the `--*` compatibility aliases at the end of this file.
+
+   Glass state (`html[data-glass]`):
+     on       -> system Acrylic is actually active; html/body transparent,
+                 .app-shell paints a light theme veil, cards are translucent
+                 and use backdrop-filter.
+     fallback -> glass setting on but Acrylic unavailable; opaque theme
+                 gradient + static ambient blobs, high-opacity glass cards.
+     off      -> user disabled glass; near-opaque surfaces, still glass-styled.
+   Default (no data-glass or fallback/off) is the safe opaque look. Only the
+   `[data-glass='on']` blocks make the window see-through.
+   ========================================================================== */
+
+:root {
+  --font-ui: var(--pl-font-ui);
+  --font-mono: var(--pl-font-mono);
+  --content-font-size: 16px;
+  color-scheme: dark;
+}
+
+/* --------------------------------------------------------------------------
+   Night (dark) — Protocol Lab base palette + fallback/off surface roles
+   -------------------------------------------------------------------------- */
+:root,
+html[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* --- Protocol Lab tokens (Night) ------------------------------------- */
+  --pl-bg: #0A1626;
+  --pl-bg-alt: #0F2338;
+  --pl-top: #08131F;
+  --pl-head: #F7FBFE;
+  --pl-head-strong: #FFFFFF;
+  --pl-mute: #7A98B0;
+  --pl-mute-dim: #5E7C96;
+  --pl-nav-idle: #7A98B0;
+  --pl-footer: #6B879F;
+  --pl-blue: #35E0C8;
+  --pl-accent-soft: #35E0C8;
+  --pl-accent-alt: #3D8BFF;
+  --pl-green: #3DDC97;
+  --pl-card: #101F31;
+  --pl-card-tint: #143245;
+  --pl-stroke: #234059;
+  --pl-input: #0B1A2B;
+  --pl-input-stroke: #2B4B63;
+  --pl-select: #153952;
+  --pl-nav-active: #16324A;
+  --pl-hover: #15344A;
+  --pl-mono: #D0E6F4;
+  --pl-mono-soft: #E0F0F8;
+  --pl-secondary: #16324A;
+  --pl-ghost: #14283A;
+  --pl-chip-on: #164152;
+  --pl-conn-pill: #0D2233;
+  --pl-check-border: #8FA9BE;
+  --pl-logo-ink: #06131F;
+  --pl-success-chip: #123529;
+  --pl-danger: #FF6B81;
+  --pl-danger-bg: #3A1E28;
+  --pl-on-accent: #06131F;
+  --pl-data-alt: #0D2031;
+  --pl-shadow: #050D16;
+  --pl-top-ink: #E9F2FA;
+  --pl-top-mute: #8FA9BE;
+  --pl-top-hover: #0F2740;
+  --pl-top-active-bg: #16324A;
+  --pl-top-active-ink: #35E0C8;
+  --pl-top-stroke: #1C3145;
+  --pl-logo-bg: #35E0C8;
+
+  --pl-font-ui: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --pl-font-mono: Consolas, "Cascadia Mono", ui-monospace, monospace;
+
+  --pl-space-1: 4px;
+  --pl-space-1-5: 6px;
+  --pl-space-2: 8px;
+  --pl-space-2-5: 10px;
+  --pl-space-3: 12px;
+  --pl-space-3-5: 14px;
+  --pl-space-4: 16px;
+  --pl-space-4-5: 18px;
+  --pl-space-5: 20px;
+  --pl-space-6: 24px;
+  --pl-space-7: 28px;
+  --pl-space-8: 34px;
+
+  --pl-radius-check: 3px;
+  --pl-radius-bit: 4px;
+  --pl-radius-logo: 6px;
+  --pl-radius-item: 6px;
+  --pl-radius-input: 8px;
+  --pl-radius-btn: 8px;
+  --pl-radius-primary: 9px;
+  --pl-radius-nav: 10px;
+  --pl-radius-popup: 12px;
+  --pl-radius-card: 14px;
+  --pl-radius-pill: 18px;
+
+  --pl-caption-h: 40px;
+  --pl-rail-collapsed: 72px;
+  --pl-rail-expanded: 168px;
+  --pl-nav-h: 44px;
+  --pl-field-h: 44px;
+  --pl-btn-h: 40px;
+  --pl-ghost-h: 35px;
+  --pl-page-pad: 34px 28px 16px 18px;
+
+  --pl-dur-in: 140ms;
+  --pl-dur-out: 160ms;
+  --pl-dur-nav: 120ms;
+  --pl-dur-card: 160ms;
+  --pl-ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+
+  --pl-window-alpha: 0.33;
+  --pl-control-alpha: 0.78;
+  --pl-stroke-alpha: 0.50;
+
+  /* --- App extensions derived from the Lab palette ---------------------- */
+  --pl-text-secondary: #B9CCDB;
+  --pl-blue-hover: #6BF0DD;
+  --pl-link: #5FEAD6;
+  --pl-warning: #E9B44C;
+  --pl-danger-strong: #C93D54;
+  --pl-alert-note: #6FB8FF;
+  --pl-alert-tip: #4FE0A2;
+  --pl-alert-important: #C4A1FF;
+  --pl-alert-warning: #E9B44C;
+  --pl-alert-caution: #FF8596;
+
+  /* --- L0 ambient canvas + window veil (fallback/off values) ------------ */
+  --page-bg:
+    radial-gradient(96% 78% at 0% 100%, rgba(53, 224, 200, 0.11), transparent 62%),
+    radial-gradient(86% 72% at 100% 0%, rgba(61, 139, 255, 0.10), transparent 64%),
+    linear-gradient(158deg, #0A1626 0%, #0C1D31 48%, #10263D 100%);
+  --shell-bg: var(--page-bg);
+  --veil: color-mix(in srgb, var(--pl-bg) 36%, transparent);
+  --ambient-blue: var(--pl-blue);
+  --ambient-alt: var(--pl-accent-alt);
+  --ambient-green: var(--pl-green);
+  --ambient-blue-op: 0.16;
+  --ambient-alt-op: 0.15;
+  --ambient-green-op: 0.09;
+  --ambient-strength: 1.25;
+
+  /* --- L1 glass cards (fallback/off values) ------------------------------ */
+  --panel-fill: color-mix(in srgb, var(--pl-card) 86%, transparent);
+  --main-fill: color-mix(in srgb, var(--pl-card) 92%, transparent);
+  --bar-fill: color-mix(in srgb, var(--pl-top) 86%, transparent);
+  --popup-fill: color-mix(in srgb, var(--pl-card) 97%, var(--pl-top));
+  --input-fill: color-mix(in srgb, var(--pl-input) 92%, transparent);
+  --input-fill-strong: color-mix(in srgb, var(--pl-input) 97%, var(--pl-bg));
+  --hover-fill: color-mix(in srgb, var(--pl-hover) 78%, transparent);
+  --select-fill: color-mix(in srgb, var(--pl-select) 82%, transparent);
+  --card-border: rgba(255, 255, 255, 0.15);
+  --card-border-strong: rgba(255, 255, 255, 0.25);
+  --control-border: color-mix(in srgb, var(--pl-stroke) 92%, transparent);
+  --control-border-strong: var(--pl-input-stroke);
+  --highlight-top: rgba(255, 255, 255, 0.16);
+  --highlight-mid: rgba(255, 255, 255, 0.035);
+  --card-shadow: 0 12px 32px rgba(5, 13, 22, 0.35);
+  --popup-shadow: 0 16px 48px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.22);
+
+  /* --- L2 / content surfaces -------------------------------------------- */
+  --editor-gutter: color-mix(in srgb, var(--pl-input) 88%, transparent);
+  --code-fill: color-mix(in srgb, var(--pl-input) 86%, transparent);
+  --code-head-fill: color-mix(in srgb, var(--pl-card-tint) 70%, transparent);
+  --kbd-fill: color-mix(in srgb, var(--pl-input) 84%, transparent);
+  --quote-fill: color-mix(in srgb, var(--pl-card-tint) 55%, transparent);
+  --selection-fill: color-mix(in srgb, var(--pl-blue) 34%, transparent);
+  --scrim: rgba(3, 8, 15, 0.56);
+  --scrim-strong: rgba(2, 6, 11, 0.72);
+
+  /* --- Syntax highlight (highlight.js) — Night --------------------------- */
+  --hl-text: #DCEBF7;
+  --hl-comment: #7390A8;
+  --hl-keyword: #FF8EAB;
+  --hl-string: #9BE6B6;
+  --hl-number: #82C9FF;
+  --hl-title: #C9AAFF;
+  --hl-built-in: #FFC27A;
+  --hl-type: #F2C377;
+  --hl-meta: #FFB86B;
+  --hl-attr: #82D3FF;
+  --hl-tag: #7EF0C4;
+  --hl-name: #9DEBD1;
+  --hl-operator: #FF9CB4;
+  --hl-punctuation: #A9BDCE;
+  --hl-literal: #82C9FF;
+  --hl-variable: #FFD08A;
+  --hl-symbol: #82D3FF;
+  --hl-link: #8FE3D0;
+  --hl-addition: #7EE7AD;
+  --hl-addition-bg: rgba(61, 220, 151, 0.16);
+  --hl-deletion: #FF9BAE;
+  --hl-deletion-bg: rgba(255, 107, 129, 0.16);
+}
+
+/* --------------------------------------------------------------------------
+   Day (light) — Protocol Lab Day palette + fallback/off surface roles
+   -------------------------------------------------------------------------- */
+html[data-theme='light'] {
+  color-scheme: light;
+
+  /* --- Protocol Lab tokens (Day) --------------------------------------- */
+  --pl-bg: #F2F5F9; --pl-bg-alt: #E6EDF4; --pl-top: #FFFFFF;
+  --pl-head: #121F2C; --pl-head-strong: #08141F; --pl-mute: #3A4E60; --pl-mute-dim: #4A6074;
+  --pl-nav-idle: #3A4E60; --pl-footer: #4A6074;
+  --pl-blue: #0FA394; --pl-accent-soft: #0FA394; --pl-accent-alt: #2F6FE0; --pl-green: #1F9D63;
+  --pl-card: #FFFFFF; --pl-card-tint: #E7F3F6; --pl-stroke: #D6E1EB;
+  --pl-input: #FFFFFF; --pl-input-stroke: #C9D7E2; --pl-select: #D3ECEF;
+  --pl-nav-active: #D2EBED; --pl-hover: #E8F0F5;
+  --pl-mono: #121F2C; --pl-mono-soft: #1C3040;
+  --pl-secondary: #DFF3F4; --pl-ghost: #E8F1F5; --pl-chip-on: #D2EBED; --pl-conn-pill: #FFFFFF;
+  --pl-check-border: #7A90A2; --pl-logo-ink: #FFFFFF; --pl-success-chip: #D6F1E3;
+  --pl-danger: #DC4A64; --pl-danger-bg: #F8E4E7; --pl-on-accent: #FFFFFF; --pl-data-alt: #F2F6FA;
+  --pl-shadow: #C5D4E0;
+  --pl-top-ink: #08141F; --pl-top-mute: #3A4E60; --pl-top-hover: #E8F0F5;
+  --pl-top-active-bg: #D2EBED; --pl-top-active-ink: #0FA394; --pl-top-stroke: #D6E1EB;
+  --pl-logo-bg: #0FA394;
+
+  /* --- App extensions --------------------------------------------------- */
+  --pl-text-secondary: #2B3D4F;
+  --pl-blue-hover: #0B8077;
+  --pl-link: #0A7C73;
+  --pl-warning: #9A6700;
+  --pl-danger-strong: #C4344D;
+  --pl-alert-note: #1F67C7;
+  --pl-alert-tip: #168253;
+  --pl-alert-important: #7442B8;
+  --pl-alert-warning: #9A6700;
+  --pl-alert-caution: #C4344D;
+
+  /* --- L0 ambient canvas + window veil ---------------------------------- */
+  --page-bg:
+    radial-gradient(96% 78% at 0% 100%, rgba(15, 163, 148, 0.12), transparent 64%),
+    radial-gradient(86% 72% at 100% 0%, rgba(47, 111, 224, 0.10), transparent 64%),
+    linear-gradient(158deg, #F7FAFD 0%, #F2F5F9 48%, #E6EDF4 100%);
+  --shell-bg: var(--page-bg);
+  --veil: color-mix(in srgb, var(--pl-bg) 44%, transparent);
+  --ambient-blue: #0FA394;
+  --ambient-alt: #2F6FE0;
+  --ambient-green: #1F9D63;
+  --ambient-blue-op: 0.12;
+  --ambient-alt-op: 0.10;
+  --ambient-green-op: 0.06;
+  --ambient-strength: 1.25;
+
+  /* --- L1 glass cards ---------------------------------------------------- */
+  --panel-fill: color-mix(in srgb, #FFFFFF 86%, transparent);
+  --main-fill: color-mix(in srgb, #FFFFFF 93%, transparent);
+  --bar-fill: color-mix(in srgb, #FFFFFF 86%, transparent);
+  --popup-fill: #FFFFFF;
+  --input-fill: color-mix(in srgb, #FFFFFF 92%, transparent);
+  --input-fill-strong: #FFFFFF;
+  --hover-fill: color-mix(in srgb, var(--pl-hover) 80%, transparent);
+  --select-fill: color-mix(in srgb, var(--pl-select) 78%, transparent);
+  --card-border: rgba(255, 255, 255, 0.82);
+  --card-border-strong: rgba(255, 255, 255, 0.95);
+  --control-border: color-mix(in srgb, var(--pl-stroke) 94%, transparent);
+  --control-border-strong: var(--pl-input-stroke);
+  --highlight-top: rgba(255, 255, 255, 0.45);
+  --highlight-mid: rgba(255, 255, 255, 0.12);
+  --card-shadow: 0 8px 28px rgba(31, 56, 84, 0.10), 0 0 0 1px rgba(31, 56, 84, 0.045);
+  --popup-shadow: 0 20px 56px rgba(18, 42, 68, 0.24), 0 2px 8px rgba(18, 42, 68, 0.10);
+
+  /* --- L2 / content surfaces -------------------------------------------- */
+  --editor-gutter: color-mix(in srgb, var(--pl-bg) 86%, transparent);
+  --code-fill: color-mix(in srgb, var(--pl-bg) 84%, transparent);
+  --code-head-fill: color-mix(in srgb, var(--pl-bg-alt) 72%, transparent);
+  --kbd-fill: color-mix(in srgb, var(--pl-bg) 86%, transparent);
+  --quote-fill: color-mix(in srgb, var(--pl-card-tint) 62%, transparent);
+  --selection-fill: color-mix(in srgb, #0FA394 26%, transparent);
+  --scrim: rgba(14, 28, 44, 0.34);
+  --scrim-strong: rgba(8, 18, 30, 0.56);
+
+  /* --- Syntax highlight — Day ------------------------------------------- */
+  --hl-text: #1B2A38;
+  --hl-comment: #5F7386;
+  --hl-keyword: #B52B5B;
+  --hl-string: #1D7A55;
+  --hl-number: #1B5FC1;
+  --hl-title: #7139B8;
+  --hl-built-in: #A65200;
+  --hl-type: #9A5200;
+  --hl-meta: #9A5B00;
+  --hl-attr: #0C64A8;
+  --hl-tag: #1B7A4E;
+  --hl-name: #16755A;
+  --hl-operator: #B52B5B;
+  --hl-punctuation: #4E6072;
+  --hl-literal: #1B5FC1;
+  --hl-variable: #9A5200;
+  --hl-symbol: #0C64A8;
+  --hl-link: #0B6E64;
+  --hl-addition: #166534;
+  --hl-addition-bg: #D9F2E1;
+  --hl-deletion: #B3263E;
+  --hl-deletion-bg: #F8DEE2;
+}
+
+/* --------------------------------------------------------------------------
+   EyeCare (sepia) — Protocol Lab EyeCare palette + fallback/off role values
+   -------------------------------------------------------------------------- */
+html[data-theme='sepia'] {
+  color-scheme: light;
+
+  /* --- Protocol Lab tokens (EyeCare) ----------------------------------- */
+  --pl-bg: #EAE2C9; --pl-bg-alt: #DED4B2; --pl-top: #F1E9D1;
+  --pl-head: #1C1A0E; --pl-head-strong: #14120A; --pl-mute: #4A4228; --pl-mute-dim: #564C30;
+  --pl-nav-idle: #4A4228; --pl-footer: #564C30;
+  --pl-blue: #55803A; --pl-accent-soft: #55803A; --pl-accent-alt: #8FAF3E; --pl-green: #55803A;
+  --pl-card: #F6EFDA; --pl-card-tint: #E9E0C2; --pl-stroke: #D8CBA6;
+  --pl-input: #FAF4E0; --pl-input-stroke: #D8CBA6; --pl-select: #E5D9B4;
+  --pl-nav-active: #E2D6AC; --pl-hover: #EAE1C2;
+  --pl-mono: #1C1A0E; --pl-mono-soft: #2A2616;
+  --pl-secondary: #E6DCBA; --pl-ghost: #EDE4C6; --pl-chip-on: #E0D4A8; --pl-conn-pill: #F6EFDA;
+  --pl-check-border: #8A7C5C; --pl-logo-ink: #F6EFDA; --pl-success-chip: #DCE8C4;
+  --pl-danger: #B45C4A; --pl-danger-bg: #EBD3C4; --pl-on-accent: #F6EFDA; --pl-data-alt: #F1E9CF;
+  --pl-shadow: #C8B98A;
+  --pl-top-ink: #1C1A0E; --pl-top-mute: #4A4228; --pl-top-hover: #EAE1C2;
+  --pl-top-active-bg: #E2D6AC; --pl-top-active-ink: #55803A; --pl-top-stroke: #D8CBA6;
+  --pl-logo-bg: #55803A;
+
+  /* --- App extensions --------------------------------------------------- */
+  --pl-text-secondary: #3B331D;
+  --pl-blue-hover: #436A2C;
+  --pl-link: #3E642A;
+  --pl-warning: #8A5E12;
+  --pl-danger-strong: #9E4636;
+  --pl-alert-note: #33667F;
+  --pl-alert-tip: #47702D;
+  --pl-alert-important: #785793;
+  --pl-alert-warning: #8A5E12;
+  --pl-alert-caution: #A4493B;
+
+  /* --- L0 ambient canvas + window veil ---------------------------------- */
+  --page-bg:
+    radial-gradient(96% 78% at 0% 100%, rgba(85, 128, 58, 0.11), transparent 64%),
+    radial-gradient(86% 72% at 100% 0%, rgba(143, 175, 62, 0.10), transparent 64%),
+    radial-gradient(60% 46% at 52% 108%, rgba(200, 185, 138, 0.22), transparent 70%),
+    linear-gradient(158deg, #EFE8D2 0%, #EAE2C9 48%, #DED4B2 100%);
+  --shell-bg: var(--page-bg);
+  --veil: color-mix(in srgb, #EAE2C9 42%, transparent);
+  --ambient-blue: #55803A;
+  --ambient-alt: #8FAF3E;
+  --ambient-green: #C8B98A;
+  --ambient-blue-op: 0.10;
+  --ambient-alt-op: 0.09;
+  --ambient-green-op: 0.12;
+  --ambient-strength: 1.25;
+
+  /* --- L1 glass cards ---------------------------------------------------- */
+  --panel-fill: color-mix(in srgb, #F6EFDA 86%, transparent);
+  --main-fill: color-mix(in srgb, #F6EFDA 93%, transparent);
+  --bar-fill: color-mix(in srgb, #F1E9D1 86%, transparent);
+  --popup-fill: #F6EFDA;
+  --input-fill: color-mix(in srgb, #FAF4E0 92%, transparent);
+  --input-fill-strong: #FAF4E0;
+  --hover-fill: color-mix(in srgb, var(--pl-hover) 78%, transparent);
+  --select-fill: color-mix(in srgb, var(--pl-select) 78%, transparent);
+  --card-border: rgba(216, 203, 166, 0.85);
+  --card-border-strong: rgba(216, 203, 166, 1);
+  --control-border: color-mix(in srgb, var(--pl-stroke) 92%, transparent);
+  --control-border-strong: var(--pl-input-stroke);
+  --highlight-top: rgba(255, 255, 255, 0.36);
+  --highlight-mid: rgba(255, 255, 255, 0.09);
+  --card-shadow: 0 10px 28px rgba(92, 76, 34, 0.14), 0 0 0 1px rgba(120, 98, 50, 0.05);
+  --popup-shadow: 0 18px 52px rgba(56, 44, 16, 0.30), 0 2px 8px rgba(56, 44, 16, 0.12);
+
+  /* --- L2 / content surfaces -------------------------------------------- */
+  --editor-gutter: color-mix(in srgb, var(--pl-input) 88%, transparent);
+  --code-fill: color-mix(in srgb, #FAF4E0 86%, transparent);
+  --code-head-fill: color-mix(in srgb, #E9DEC5 78%, transparent);
+  --kbd-fill: color-mix(in srgb, var(--pl-input) 86%, transparent);
+  --quote-fill: color-mix(in srgb, var(--pl-card-tint) 62%, transparent);
+  --selection-fill: color-mix(in srgb, #55803A 28%, transparent);
+  --scrim: rgba(44, 36, 14, 0.34);
+  --scrim-strong: rgba(34, 27, 10, 0.58);
+
+  /* --- Syntax highlight — EyeCare --------------------------------------- */
+  --hl-text: #2A2616;
+  --hl-comment: #7B6C4E;
+  --hl-keyword: #A43A2A;
+  --hl-string: #46661F;
+  --hl-number: #7C4D12;
+  --hl-title: #6E477E;
+  --hl-built-in: #8F5310;
+  --hl-type: #875210;
+  --hl-meta: #855A14;
+  --hl-attr: #315F75;
+  --hl-tag: #3B6A31;
+  --hl-name: #3B6A31;
+  --hl-operator: #A0442E;
+  --hl-punctuation: #6A5D45;
+  --hl-literal: #315F75;
+  --hl-variable: #855A14;
+  --hl-symbol: #315F75;
+  --hl-link: #3C6040;
+  --hl-addition: #365C22;
+  --hl-addition-bg: #DDE8C3;
+  --hl-deletion: #963B2A;
+  --hl-deletion-bg: #EFD2C2;
+}
+
+/* ==========================================================================
+   Glass ON — system Acrylic is live. Only role variables change here;
+   html/body become transparent so the Acrylic+veil shows through.
+   ========================================================================== */
+
+html[data-theme='dark'][data-glass='on'] {
+  --shell-bg: var(--veil);
+  --ambient-strength: 1;
+  --panel-fill: color-mix(in srgb, var(--pl-card) 58%, transparent);
+  --main-fill: color-mix(in srgb, var(--pl-card) 74%, transparent);
+  --bar-fill: color-mix(in srgb, var(--pl-top) 58%, transparent);
+  --popup-fill: color-mix(in srgb, var(--pl-card) 93%, transparent);
+  --input-fill: color-mix(in srgb, var(--pl-input) 82%, transparent);
+  --input-fill-strong: color-mix(in srgb, var(--pl-input) 92%, transparent);
+  --hover-fill: color-mix(in srgb, var(--pl-hover) 70%, transparent);
+  --select-fill: color-mix(in srgb, var(--pl-select) 76%, transparent);
+  --card-border: rgba(255, 255, 255, 0.14);
+  --editor-gutter: color-mix(in srgb, var(--pl-input) 52%, transparent);
+  --code-fill: color-mix(in srgb, var(--pl-input) 76%, transparent);
+  --code-head-fill: color-mix(in srgb, var(--pl-card-tint) 56%, transparent);
+  --kbd-fill: color-mix(in srgb, var(--pl-input) 70%, transparent);
+  --quote-fill: color-mix(in srgb, var(--pl-card-tint) 48%, transparent);
+}
+
+html[data-theme='light'][data-glass='on'] {
+  --shell-bg: var(--veil);
+  --ambient-strength: 1;
+  --panel-fill: color-mix(in srgb, #FFFFFF 62%, transparent);
+  --main-fill: color-mix(in srgb, #FFFFFF 82%, transparent);
+  --bar-fill: color-mix(in srgb, #FFFFFF 64%, transparent);
+  --popup-fill: color-mix(in srgb, #FFFFFF 94%, transparent);
+  --input-fill: color-mix(in srgb, #FFFFFF 78%, transparent);
+  --input-fill-strong: color-mix(in srgb, #FFFFFF 90%, transparent);
+  --hover-fill: color-mix(in srgb, var(--pl-hover) 72%, transparent);
+  --select-fill: color-mix(in srgb, var(--pl-select) 74%, transparent);
+  --card-border: rgba(255, 255, 255, 0.65);
+  --card-shadow: 0 10px 30px rgba(31, 56, 84, 0.13), 0 0 0 1px rgba(31, 56, 84, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --editor-gutter: color-mix(in srgb, var(--pl-bg) 62%, transparent);
+  --code-fill: color-mix(in srgb, var(--pl-bg) 72%, transparent);
+  --code-head-fill: color-mix(in srgb, var(--pl-bg-alt) 64%, transparent);
+  --kbd-fill: color-mix(in srgb, var(--pl-bg) 70%, transparent);
+  --quote-fill: color-mix(in srgb, var(--pl-card-tint) 55%, transparent);
+}
+
+html[data-theme='sepia'][data-glass='on'] {
+  --shell-bg: var(--veil);
+  --ambient-strength: 1;
+  --panel-fill: color-mix(in srgb, #F6EFDA 68%, transparent);
+  --main-fill: color-mix(in srgb, #F6EFDA 82%, transparent);
+  --bar-fill: color-mix(in srgb, #F1E9D1 66%, transparent);
+  --popup-fill: color-mix(in srgb, #F6EFDA 94%, transparent);
+  --input-fill: color-mix(in srgb, #FAF4E0 80%, transparent);
+  --input-fill-strong: color-mix(in srgb, #FAF4E0 92%, transparent);
+  --hover-fill: color-mix(in srgb, var(--pl-hover) 70%, transparent);
+  --select-fill: color-mix(in srgb, var(--pl-select) 74%, transparent);
+  --card-border: rgba(216, 203, 166, 0.72);
+  --editor-gutter: color-mix(in srgb, var(--pl-input) 66%, transparent);
+  --code-fill: color-mix(in srgb, #FAF4E0 74%, transparent);
+  --code-head-fill: color-mix(in srgb, #E9DEC5 62%, transparent);
+  --kbd-fill: color-mix(in srgb, var(--pl-input) 74%, transparent);
+  --quote-fill: color-mix(in srgb, var(--pl-card-tint) 52%, transparent);
+}
+
+/* Glass OFF (user toggle) — opaque, readable, still glass-styled with
+   stronger ambient blobs. Deliberately after the ON blocks so it wins for
+   `data-glass='off'` regardless of theme. */
+html[data-glass='off'] {
+  --panel-fill: color-mix(in srgb, var(--pl-card) 94%, transparent);
+  --main-fill: color-mix(in srgb, var(--pl-card) 97%, transparent);
+  --bar-fill: color-mix(in srgb, var(--pl-top) 93%, transparent);
+  --popup-fill: var(--pl-card);
+  --input-fill: color-mix(in srgb, var(--pl-input) 97%, transparent);
+  --input-fill-strong: var(--pl-input);
+  --hover-fill: color-mix(in srgb, var(--pl-hover) 86%, transparent);
+  --select-fill: color-mix(in srgb, var(--pl-select) 88%, transparent);
+  --ambient-strength: 1.12;
+  --editor-gutter: color-mix(in srgb, var(--pl-input) 92%, transparent);
+  --code-fill: color-mix(in srgb, var(--pl-input) 92%, transparent);
+  --code-head-fill: color-mix(in srgb, var(--pl-card-tint) 86%, transparent);
+  --kbd-fill: color-mix(in srgb, var(--pl-input) 90%, transparent);
+}
+
+/* ==========================================================================
+   Compatibility aliases consumed by app.css / markdown.css and by
+   EditorView's inline CodeMirror theme. Values resolve through the role
+   variables above, so switching theme or glass state re-skins everything.
+   ========================================================================== */
+
+:root {
+  --bg: var(--pl-bg);
+  --bg-elevated: var(--popup-fill);
+  --surface: var(--popup-fill);
+  --surface-2: var(--hover-fill);
+  --sidebar-bg: var(--panel-fill);
+  --border: var(--control-border);
+  --border-strong: var(--control-border-strong);
+  --text: var(--pl-head);
+  --text-secondary: var(--pl-text-secondary);
+  --muted: var(--pl-mute);
+  --accent: var(--pl-blue);
+  --accent-hover: var(--pl-blue-hover);
+  --accent-soft: color-mix(in srgb, var(--pl-blue) 20%, transparent);
+  --link: var(--pl-link);
+  --code-bg: var(--code-fill);
+  --code-border: color-mix(in srgb, var(--pl-stroke) 72%, transparent);
+  --selection-bg: var(--selection-fill);
+  --shadow: 0 2px 8px color-mix(in srgb, var(--pl-shadow) 42%, transparent);
+  --shadow-lg: var(--popup-shadow);
+  --danger: var(--pl-danger);
+  --danger-soft: color-mix(in srgb, var(--pl-danger) 16%, transparent);
+  --success: var(--pl-green);
+  --success-soft: color-mix(in srgb, var(--pl-green) 15%, transparent);
+  --warning: var(--pl-warning);
+  --warning-soft: color-mix(in srgb, var(--pl-warning) 16%, transparent);
+  --topbar-bg: var(--bar-fill);
+  --hover-bg: var(--hover-fill);
+  --input-bg: var(--input-fill);
+  --scrollbar-thumb: color-mix(in srgb, var(--pl-blue) 32%, transparent);
+  /* The reading card (.main-pane) already paints --main-fill; CodeMirror and
+     .editor-shell stay transparent so the editor doesn't double-stack glass. */
+  --editor-bg: transparent;
+  --alert-note: var(--pl-alert-note);
+  --alert-tip: var(--pl-alert-tip);
+  --alert-important: var(--pl-alert-important);
+  --alert-warning: var(--pl-alert-warning);
+  --alert-caution: var(--pl-alert-caution);
+  --alert-note-bg: color-mix(in srgb, var(--pl-alert-note) 13%, transparent);
+  --alert-tip-bg: color-mix(in srgb, var(--pl-alert-tip) 13%, transparent);
+  --alert-important-bg: color-mix(in srgb, var(--pl-alert-important) 13%, transparent);
+  --alert-warning-bg: color-mix(in srgb, var(--pl-alert-warning) 13%, transparent);
+  --alert-caution-bg: color-mix(in srgb, var(--pl-alert-caution) 13%, transparent);
+  --kbd-bg: var(--kbd-fill);
+  --code-header-bg: var(--code-head-fill);
+  --table-stripe: color-mix(in srgb, var(--pl-data-alt) 58%, transparent);
+  --mark-bg: color-mix(in srgb, var(--pl-warning) 34%, transparent);
+  --quote-bg: var(--quote-fill);
+}
+
+/* ==========================================================================
+   Base reset
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  height: 100%;
+  background: var(--page-bg);
+  accent-color: var(--pl-blue);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  min-width: 320px;
+  height: 100%;
+  background: var(--page-bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Only the Acrylic-on state lets the host window / desktop show through.
+   html + body + .app-shell stay transparent here; .app-shell paints the veil
+   (see app.css). Fallback/off keep the opaque gradient above. */
+html[data-glass='on'],
+html[data-glass='on'] body {
+  background: transparent;
+}
+
+#root {
+  height: 100%;
+  isolation: isolate;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+button {
+  color: inherit;
+}
+
+a {
+  color: var(--link);
+}
+
+img,
+svg {
+  max-width: 100%;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+::placeholder {
+  color: var(--pl-mute);
+  opacity: 1;
+}
+
+::selection {
+  background: var(--selection-fill);
+  color: var(--pl-head-strong);
+}
+
+.markdown-body ::selection {
+  background: var(--selection-fill);
+  color: var(--pl-head-strong);
+}
+
+/* Keyboard focus: accent ring everywhere, never the engine default blue. */
+:focus-visible {
+  outline: 2px solid var(--pl-blue);
+  outline-offset: 2px;
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Scrollbars — 8px, transparent track, glassy accent thumb.
+   Both standard (Chromium 121+) and WebKit pseudo-elements are set. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--pl-blue) 54%, transparent);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ==========================================================================
+   Print — force paper-white + dark ink in every theme / glass state.
+   app.css and markdown.css add the structural print resets; these !important
+   token overrides win over the theme and data-glass blocks above.
+   ========================================================================== */
+@media print {
+  html {
+    color-scheme: light !important;
+
+    --pl-bg: #ffffff !important;
+    --pl-bg-alt: #ffffff !important;
+    --pl-top: #ffffff !important;
+    --pl-head: #1f2328 !important;
+    --pl-head-strong: #111111 !important;
+    --pl-mute: #57606a !important;
+    --pl-mute-dim: #57606a !important;
+    --pl-nav-idle: #57606a !important;
+    --pl-footer: #57606a !important;
+    --pl-blue: #0969da !important;
+    --pl-accent-soft: #0969da !important;
+    --pl-accent-alt: #0969da !important;
+    --pl-green: #1a7f37 !important;
+    --pl-card: #ffffff !important;
+    --pl-card-tint: #f6f8fa !important;
+    --pl-stroke: #d0d7de !important;
+    --pl-input: #ffffff !important;
+    --pl-input-stroke: #d0d7de !important;
+    --pl-select: #ffffff !important;
+    --pl-nav-active: #ffffff !important;
+    --pl-hover: #f6f8fa !important;
+    --pl-mono: #24292f !important;
+    --pl-mono-soft: #24292f !important;
+    --pl-secondary: #ffffff !important;
+    --pl-ghost: #ffffff !important;
+    --pl-chip-on: #ffffff !important;
+    --pl-conn-pill: #ffffff !important;
+    --pl-check-border: #57606a !important;
+    --pl-logo-ink: #ffffff !important;
+    --pl-success-chip: #dafbe1 !important;
+    --pl-danger: #cf222e !important;
+    --pl-danger-bg: #ffebe9 !important;
+    --pl-on-accent: #ffffff !important;
+    --pl-data-alt: #f6f8fa !important;
+    --pl-shadow: #d0d7de !important;
+    --pl-top-ink: #1f2328 !important;
+    --pl-top-mute: #57606a !important;
+    --pl-top-hover: #f6f8fa !important;
+    --pl-top-active-bg: #ffffff !important;
+    --pl-top-active-ink: #0969da !important;
+    --pl-top-stroke: #d0d7de !important;
+    --pl-logo-bg: #0969da !important;
+
+    --pl-text-secondary: #333333 !important;
+    --pl-blue-hover: #0550ae !important;
+    --pl-link: #0969da !important;
+    --pl-warning: #9a6700 !important;
+    --pl-danger-strong: #cf222e !important;
+    --pl-alert-note: #0969da !important;
+    --pl-alert-tip: #1a7f37 !important;
+    --pl-alert-important: #8250df !important;
+    --pl-alert-warning: #9a6700 !important;
+    --pl-alert-caution: #cf222e !important;
+
+    /* Neutralise every glass role. */
+    --page-bg: #ffffff !important;
+    --shell-bg: #ffffff !important;
+    --veil: transparent !important;
+    --panel-fill: #ffffff !important;
+    --main-fill: #ffffff !important;
+    --bar-fill: #ffffff !important;
+    --popup-fill: #ffffff !important;
+    --input-fill: #ffffff !important;
+    --input-fill-strong: #ffffff !important;
+    --hover-fill: #ffffff !important;
+    --select-fill: #ffffff !important;
+    --card-border: #d0d7de !important;
+    --card-border-strong: #d0d7de !important;
+    --control-border: #d0d7de !important;
+    --control-border-strong: #d0d7de !important;
+    --highlight-top: transparent !important;
+    --highlight-mid: transparent !important;
+    --card-shadow: none !important;
+    --popup-shadow: none !important;
+    --ambient-blue: transparent !important;
+    --ambient-alt: transparent !important;
+    --ambient-green: transparent !important;
+    --ambient-blue-op: 0 !important;
+    --ambient-alt-op: 0 !important;
+    --ambient-green-op: 0 !important;
+    --ambient-strength: 0 !important;
+    --editor-gutter: #f6f8fa !important;
+    --code-fill: #f6f8fa !important;
+    --code-head-fill: #eef1f4 !important;
+    --kbd-fill: #f6f8fa !important;
+    --quote-fill: #f6f8fa !important;
+    --selection-fill: #b6e3ff !important;
+    --scrim: transparent !important;
+    --scrim-strong: transparent !important;
+
+    /* Compatibility aliases. */
+    --bg: #ffffff !important;
+    --bg-elevated: #ffffff !important;
+    --surface: #ffffff !important;
+    --surface-2: #f6f8fa !important;
+    --sidebar-bg: #ffffff !important;
+    --border: #d0d7de !important;
+    --border-strong: #afb8c1 !important;
+    --text: #1f2328 !important;
+    --text-secondary: #333333 !important;
+    --muted: #57606a !important;
+    --accent: #0969da !important;
+    --accent-hover: #0550ae !important;
+    --accent-soft: #ddf4ff !important;
+    --link: #0969da !important;
+    --code-bg: #f6f8fa !important;
+    --code-border: #d0d7de !important;
+    --selection-bg: #b6e3ff !important;
+    --shadow: none !important;
+    --shadow-lg: none !important;
+    --danger: #cf222e !important;
+    --danger-soft: #ffebe9 !important;
+    --success: #1a7f37 !important;
+    --success-soft: #dafbe1 !important;
+    --warning: #9a6700 !important;
+    --warning-soft: #fff8c5 !important;
+    --topbar-bg: #ffffff !important;
+    --hover-bg: #eaeef2 !important;
+    --input-bg: #ffffff !important;
+    --scrollbar-thumb: #c9d1d9 !important;
+    --editor-bg: #ffffff !important;
+    --kbd-bg: #f6f8fa !important;
+    --code-header-bg: #eef1f4 !important;
+    --table-stripe: #f6f8fa !important;
+    --mark-bg: #fff8c5 !important;
+    --quote-bg: #f6f8fa !important;
+    --alert-note: #0969da !important;
+    --alert-tip: #1a7f37 !important;
+    --alert-important: #8250df !important;
+    --alert-warning: #9a6700 !important;
+    --alert-caution: #cf222e !important;
+    --alert-note-bg: #ddf4ff !important;
+    --alert-tip-bg: #dafbe1 !important;
+    --alert-important-bg: #fbefff !important;
+    --alert-warning-bg: #fff8c5 !important;
+    --alert-caution-bg: #ffebe9 !important;
+
+    --hl-text: #24292f !important;
+    --hl-comment: #59636e !important;
+    --hl-keyword: #cf222e !important;
+    --hl-string: #0a3069 !important;
+    --hl-number: #0550ae !important;
+    --hl-title: #8250df !important;
+    --hl-built-in: #953800 !important;
+    --hl-type: #953800 !important;
+    --hl-meta: #953800 !important;
+    --hl-attr: #0550ae !important;
+    --hl-tag: #116329 !important;
+    --hl-name: #116329 !important;
+    --hl-operator: #cf222e !important;
+    --hl-punctuation: #57606a !important;
+    --hl-literal: #0550ae !important;
+    --hl-variable: #953800 !important;
+    --hl-symbol: #0550ae !important;
+    --hl-link: #0a3069 !important;
+    --hl-addition: #116329 !important;
+    --hl-addition-bg: #dafbe1 !important;
+    --hl-deletion: #cf222e !important;
+    --hl-deletion-bg: #ffebe9 !important;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #1f2328 !important;
+  }
+}
+
+/* Motion-sensitive readers: no decorative animation. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

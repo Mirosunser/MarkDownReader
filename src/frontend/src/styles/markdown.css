@@ -1,0 +1,1512 @@
+/* ==========================================================================
+   MarkDownReader — rendered Markdown typography
+   --------------------------------------------------------------------------
+   Everything is scoped under `.markdown-body`. The reading card itself lives
+   in app.css (`.main-pane`); this file only styles the rendered document:
+   higher-opacity content surfaces, soft glass borders, and syntax / alert /
+   Mermaid / KaTeX / frontmatter styling that follows the three Lab Glass
+   themes through theme.css tokens.
+
+   Sizing and rhythm are unchanged from the MVP reader so long-form reading
+   stays comfortable; only colour, borders, code chrome and glass accents were
+   reworked.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   Page / rhythm
+   -------------------------------------------------------------------------- */
+.markdown-body {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 32px 42px 100px;
+  color: var(--pl-head);
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: var(--content-font-size, 16px);
+  line-height: 1.72;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  tab-size: 2;
+}
+
+.markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body ::selection {
+  background: var(--selection-fill);
+  color: var(--pl-head-strong);
+}
+
+/* --------------------------------------------------------------------------
+   Headings
+   -------------------------------------------------------------------------- */
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+  margin: 1.8em 0 0.65em;
+  color: var(--pl-head-strong);
+  font-family: var(--font-ui);
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.012em;
+  scroll-margin-top: 24px;
+  overflow-wrap: break-word;
+}
+
+.markdown-body h1 {
+  margin-top: 1.5em;
+  margin-bottom: 0.72em;
+  padding-bottom: 0.34em;
+  border-bottom: 1px solid color-mix(in srgb, var(--pl-stroke) 62%, transparent);
+  font-size: 1.92em;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+}
+
+.markdown-body h2 {
+  margin-top: 2em;
+  margin-bottom: 0.68em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid color-mix(in srgb, var(--pl-stroke) 52%, transparent);
+  font-size: 1.48em;
+  font-weight: 700;
+  letter-spacing: -0.016em;
+}
+
+.markdown-body h3 {
+  margin-top: 1.8em;
+  margin-bottom: 0.55em;
+  font-size: 1.23em;
+  font-weight: 650;
+}
+
+.markdown-body h4 {
+  margin-top: 1.55em;
+  margin-bottom: 0.5em;
+  font-size: 1.07em;
+  font-weight: 650;
+}
+
+.markdown-body h5 {
+  margin-top: 1.35em;
+  margin-bottom: 0.45em;
+  font-size: 0.95em;
+  font-weight: 650;
+}
+
+.markdown-body h6 {
+  margin-top: 1.3em;
+  margin-bottom: 0.45em;
+  color: var(--pl-mute);
+  font-size: 0.88em;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.markdown-body h1 code,
+.markdown-body h2 code,
+.markdown-body h3 code,
+.markdown-body h4 code {
+  font-size: 0.84em;
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   Paragraphs + inline text
+   -------------------------------------------------------------------------- */
+.markdown-body p {
+  margin: 0 0 1.05em;
+}
+
+.markdown-body strong,
+.markdown-body b {
+  font-weight: 650;
+  color: var(--pl-head-strong);
+}
+
+.markdown-body del,
+.markdown-body s {
+  color: var(--pl-mute);
+  text-decoration-thickness: 1px;
+}
+
+.markdown-body mark {
+  padding: 0.08em 0.3em;
+  border-radius: 4px;
+  background: var(--mark-bg);
+  color: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pl-warning) 30%, transparent);
+}
+
+.markdown-body small {
+  color: var(--pl-text-secondary);
+  font-size: 0.85em;
+}
+
+.markdown-body sub,
+.markdown-body sup {
+  position: relative;
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: baseline;
+}
+
+.markdown-body sup {
+  top: -0.5em;
+}
+
+.markdown-body sub {
+  bottom: -0.25em;
+}
+
+.markdown-body abbr[title] {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
+.markdown-body kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--control-border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--kbd-fill);
+  color: var(--pl-head);
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  line-height: 1.45;
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 var(--highlight-top);
+}
+
+.markdown-body a {
+  color: var(--pl-link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2.5px;
+  text-decoration-color: color-mix(in srgb, currentColor 42%, transparent);
+  transition: color 0.12s ease, text-decoration-color 0.12s ease;
+}
+
+.markdown-body a:hover {
+  color: var(--pl-blue-hover);
+  text-decoration-color: currentColor;
+}
+
+.markdown-body a:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--pl-blue);
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   Lists + GFM task lists
+   -------------------------------------------------------------------------- */
+.markdown-body ul,
+.markdown-body ol {
+  margin: 0 0 1.05em;
+  padding-left: 1.7em;
+}
+
+.markdown-body ul {
+  list-style-type: disc;
+}
+
+.markdown-body ol {
+  list-style-type: decimal;
+}
+
+.markdown-body li {
+  margin: 0.28em 0;
+  padding-left: 0.08em;
+}
+
+.markdown-body li::marker {
+  color: var(--pl-mute);
+}
+
+.markdown-body li > p {
+  margin: 0.55em 0;
+}
+
+.markdown-body li > p:first-child {
+  margin-top: 0;
+}
+
+.markdown-body li > p:last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body li > ul,
+.markdown-body li > ol {
+  margin-top: 0.35em;
+  margin-bottom: 0.45em;
+}
+
+.markdown-body ul ul {
+  list-style-type: circle;
+}
+
+.markdown-body ul ul ul {
+  list-style-type: square;
+}
+
+.markdown-body ol ol {
+  list-style-type: lower-alpha;
+}
+
+.markdown-body ol ol ol {
+  list-style-type: lower-roman;
+}
+
+.markdown-body li > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body li.task-list-item {
+  list-style-type: none;
+}
+
+.markdown-body li.task-list-item::marker {
+  content: '';
+}
+
+.markdown-body .task-list-item-checkbox {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  margin: 0 0.5em 0 -1.56em;
+  border: 1.5px solid var(--pl-check-border);
+  border-radius: 4px;
+  background-color: var(--input-fill);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 78% 78%;
+  accent-color: var(--pl-blue);
+  opacity: 1;
+  vertical-align: -0.14em;
+  cursor: default;
+  box-shadow: inset 0 1px 0 var(--highlight-top);
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+/* Custom-drawn tick. Native disabled checkboxes are greyed out by the engine,
+   so the checked state paints itself with the theme accent. The tick colour is
+   tuned per theme for contrast on the accent fill:
+     dark  (teal fill)  -> LogoInk  #06131F
+     light (teal fill)  -> white    #FFFFFF
+     sepia (olive fill) -> OnAccent #F6EFDA
+   Default rule targets Night; light/sepia override the data URI below. */
+.markdown-body .task-list-item-checkbox:checked {
+  border-color: var(--pl-blue);
+  background-color: var(--pl-blue);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%2306131F' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' d='M3.2 8.4l3.1 3.1 6.5-6.8'/%3E%3C/svg%3E");
+}
+
+html[data-theme='light'] .markdown-body .task-list-item-checkbox:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23FFFFFF' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' d='M3.2 8.4l3.1 3.1 6.5-6.8'/%3E%3C/svg%3E");
+}
+
+html[data-theme='sepia'] .markdown-body .task-list-item-checkbox:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23F6EFDA' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' d='M3.2 8.4l3.1 3.1 6.5-6.8'/%3E%3C/svg%3E");
+}
+
+/* --------------------------------------------------------------------------
+   Blockquotes
+   -------------------------------------------------------------------------- */
+.markdown-body blockquote {
+  margin: 1.25em 0;
+  padding: 0.68em 1.05em 0.68em 1.15em;
+  border-left: 3px solid color-mix(in srgb, var(--pl-blue) 62%, transparent);
+  border-radius: 0 10px 10px 0;
+  background: var(--quote-fill);
+  color: var(--pl-text-secondary);
+  box-shadow: inset 0 1px 0 var(--highlight-top);
+}
+
+.markdown-body blockquote > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body blockquote p {
+  margin: 0.45em 0;
+}
+
+.markdown-body blockquote blockquote {
+  margin: 0.75em 0;
+  border-left-color: color-mix(in srgb, var(--pl-blue) 34%, transparent);
+  background: transparent;
+  box-shadow: none;
+}
+
+/* --------------------------------------------------------------------------
+   GitHub Alerts  (> [!NOTE] etc.)
+   -------------------------------------------------------------------------- */
+.markdown-body .markdown-alert {
+  --alert-color: var(--alert-note);
+  --alert-bg: var(--alert-note-bg);
+  margin: 1.35em 0;
+  padding: 0.88em 1.1em 0.92em 1.15em;
+  border: 1px solid color-mix(in srgb, var(--alert-color) 28%, transparent);
+  border-left: 3px solid var(--alert-color);
+  border-radius: 12px;
+  background: var(--alert-bg);
+  color: var(--pl-head);
+  box-shadow: inset 0 1px 0 var(--highlight-top);
+}
+
+.markdown-body .markdown-alert.markdown-alert-note {
+  --alert-color: var(--alert-note);
+  --alert-bg: var(--alert-note-bg);
+}
+
+.markdown-body .markdown-alert.markdown-alert-tip {
+  --alert-color: var(--alert-tip);
+  --alert-bg: var(--alert-tip-bg);
+}
+
+.markdown-body .markdown-alert.markdown-alert-important {
+  --alert-color: var(--alert-important);
+  --alert-bg: var(--alert-important-bg);
+}
+
+.markdown-body .markdown-alert.markdown-alert-warning {
+  --alert-color: var(--alert-warning);
+  --alert-bg: var(--alert-warning-bg);
+}
+
+.markdown-body .markdown-alert.markdown-alert-caution {
+  --alert-color: var(--alert-caution);
+  --alert-bg: var(--alert-caution-bg);
+}
+
+.markdown-body .markdown-alert-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0 0 0.35em;
+  color: var(--alert-color);
+  font-size: 0.92em;
+  font-weight: 650;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+}
+
+.markdown-body .markdown-alert-icon {
+  display: inline-block;
+  flex: none;
+  width: 1.08em;
+  height: 1.08em;
+  fill: currentColor;
+  vertical-align: -0.16em;
+}
+
+.markdown-body .markdown-alert-label {
+  display: inline-block;
+}
+
+.markdown-body .markdown-alert > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body .markdown-alert > :nth-child(2) {
+  margin-top: 0;
+}
+
+.markdown-body .markdown-alert p {
+  margin: 0.45em 0 0.55em;
+}
+
+.markdown-body .markdown-alert blockquote {
+  margin: 0.7em 0;
+  border-left-color: var(--alert-color);
+  background: transparent;
+  color: var(--pl-text-secondary);
+}
+
+.markdown-body .markdown-alert .table-wrap,
+.markdown-body .markdown-alert .code-block,
+.markdown-body .markdown-alert .mermaid-block {
+  margin: 0.8em 0;
+}
+
+.markdown-body .markdown-alert .markdown-alert {
+  margin: 0.8em 0;
+}
+
+/* --------------------------------------------------------------------------
+   Thematic breaks — fade to transparent at both ends instead of a hard rule
+   -------------------------------------------------------------------------- */
+.markdown-body hr {
+  height: 1px;
+  margin: 2.2em 0;
+  border: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--pl-stroke) 88%, transparent) 12%,
+    color-mix(in srgb, var(--pl-stroke) 88%, transparent) 88%,
+    transparent 100%
+  );
+}
+
+/* --------------------------------------------------------------------------
+   Tables (wrapped by .table-wrap for horizontal scrolling)
+   -------------------------------------------------------------------------- */
+.markdown-body .table-wrap {
+  max-width: 100%;
+  margin: 1.35em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid color-mix(in srgb, var(--pl-stroke) 66%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--pl-input) 46%, transparent);
+  box-shadow:
+    inset 0 1px 0 var(--highlight-top),
+    0 4px 14px color-mix(in srgb, var(--pl-shadow) 16%, transparent);
+}
+
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-size: 0.94em;
+  line-height: 1.62;
+}
+
+.markdown-body th,
+.markdown-body td {
+  padding: 9px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--pl-stroke) 42%, transparent);
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown-body th {
+  background: color-mix(in srgb, var(--pl-card-tint) 62%, transparent);
+  color: var(--pl-head-strong);
+  font-size: 0.9em;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.markdown-body tbody tr:nth-child(2n) {
+  background: var(--table-stripe);
+}
+
+.markdown-body tbody tr {
+  transition: background-color 0.12s ease;
+}
+
+.markdown-body tbody tr:hover {
+  background: var(--hover-fill);
+}
+
+.markdown-body tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.markdown-body th code,
+.markdown-body td code {
+  white-space: break-spaces;
+}
+
+/* --------------------------------------------------------------------------
+   Inline code
+   -------------------------------------------------------------------------- */
+.markdown-body code,
+.markdown-body kbd,
+.markdown-body samp {
+  font-family: var(--font-mono);
+}
+
+.markdown-body :not(pre) > code {
+  padding: 0.14em 0.4em;
+  border: 1px solid color-mix(in srgb, var(--pl-stroke) 58%, transparent);
+  border-radius: 5px;
+  background: var(--code-fill);
+  color: var(--pl-mono);
+  font-size: 0.875em;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.markdown-body a > code {
+  color: inherit;
+}
+
+/* --------------------------------------------------------------------------
+   Code blocks (fenced + indented)
+   -------------------------------------------------------------------------- */
+.markdown-body .code-block {
+  margin: 1.35em 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--pl-stroke) 66%, transparent);
+  border-radius: 12px;
+  background: var(--code-fill);
+  box-shadow:
+    inset 0 1px 0 var(--highlight-top),
+    0 6px 18px color-mix(in srgb, var(--pl-shadow) 20%, transparent);
+}
+
+.markdown-body .code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 5px 10px 5px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--pl-stroke) 46%, transparent);
+  background: var(--code-head-fill);
+  user-select: none;
+}
+
+.markdown-body .code-lang {
+  overflow: hidden;
+  color: var(--pl-mute);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.markdown-body .code-copy,
+.markdown-body .mermaid-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--pl-stroke) 56%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--pl-secondary) 58%, transparent);
+  color: var(--pl-blue);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    transform 0.14s cubic-bezier(0.25, 0.1, 0.25, 1),
+    box-shadow 0.14s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.markdown-body .code-copy:hover,
+.markdown-body .mermaid-open:hover {
+  border-color: color-mix(in srgb, var(--pl-blue) 44%, transparent);
+  background: color-mix(in srgb, var(--pl-secondary) 88%, transparent);
+  color: var(--pl-blue-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px color-mix(in srgb, var(--pl-shadow) 32%, transparent);
+}
+
+.markdown-body .code-copy:active,
+.markdown-body .mermaid-open:active {
+  transform: translateY(0);
+  opacity: 0.88;
+}
+
+.markdown-body .code-copy:focus-visible,
+.markdown-body .mermaid-open:focus-visible {
+  outline: 2px solid var(--pl-blue);
+  outline-offset: 1px;
+}
+
+.markdown-body .code-copy.copied {
+  border-color: color-mix(in srgb, var(--pl-green) 48%, transparent);
+  background: color-mix(in srgb, var(--pl-green) 16%, transparent);
+  color: var(--pl-green);
+}
+
+.markdown-body .code-block pre {
+  margin: 0;
+  padding: 15px 17px;
+  overflow-x: auto;
+  background: transparent;
+  color: var(--hl-text, var(--pl-head));
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.62;
+  tab-size: 2;
+  -moz-tab-size: 2;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.markdown-body .code-block pre code {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: inherit;
+  word-break: inherit;
+  overflow-wrap: inherit;
+  -webkit-box-decoration-break: slice;
+  box-decoration-break: slice;
+}
+
+.markdown-body li .code-block,
+.markdown-body blockquote .code-block,
+.markdown-body .markdown-alert .code-block {
+  margin: 0.8em 0;
+}
+
+/* --------------------------------------------------------------------------
+   highlight.js tokens (common languages, theme-aware via theme.css)
+   -------------------------------------------------------------------------- */
+.markdown-body .hljs {
+  color: var(--hl-text);
+  background: transparent;
+}
+
+.markdown-body .hljs-comment,
+.markdown-body .hljs-quote {
+  color: var(--hl-comment);
+  font-style: italic;
+}
+
+.markdown-body .hljs-keyword,
+.markdown-body .hljs-selector-tag,
+.markdown-body .hljs-doctag,
+.markdown-body .hljs-template-tag,
+.markdown-body .hljs-meta .hljs-keyword {
+  color: var(--hl-keyword);
+}
+
+.markdown-body .hljs-string,
+.markdown-body .hljs-regexp,
+.markdown-body .hljs-char.escape_,
+.markdown-body .hljs-meta .hljs-string {
+  color: var(--hl-string);
+}
+
+.markdown-body .hljs-number {
+  color: var(--hl-number);
+}
+
+.markdown-body .hljs-title,
+.markdown-body .hljs-title.function_,
+.markdown-body .hljs-section,
+.markdown-body .hljs-selector-id,
+.markdown-body .hljs-selector-class,
+.markdown-body .hljs-selector-attr,
+.markdown-body .hljs-selector-pseudo {
+  color: var(--hl-title);
+}
+
+.markdown-body .hljs-title.class_,
+.markdown-body .hljs-class .hljs-title,
+.markdown-body .hljs-type {
+  color: var(--hl-type);
+}
+
+.markdown-body .hljs-built_in {
+  color: var(--hl-built-in);
+}
+
+.markdown-body .hljs-meta {
+  color: var(--hl-meta);
+}
+
+.markdown-body .hljs-attr,
+.markdown-body .hljs-attribute,
+.markdown-body .hljs-property {
+  color: var(--hl-attr);
+}
+
+.markdown-body .hljs-tag {
+  color: var(--hl-tag);
+}
+
+.markdown-body .hljs-name {
+  color: var(--hl-name);
+}
+
+.markdown-body .hljs-operator {
+  color: var(--hl-operator);
+}
+
+.markdown-body .hljs-punctuation {
+  color: var(--hl-punctuation);
+}
+
+.markdown-body .hljs-literal {
+  color: var(--hl-literal);
+}
+
+.markdown-body .hljs-variable,
+.markdown-body .hljs-template-variable,
+.markdown-body .hljs-variable.language_,
+.markdown-body .hljs-variable.constant_ {
+  color: var(--hl-variable);
+}
+
+.markdown-body .hljs-symbol,
+.markdown-body .hljs-bullet {
+  color: var(--hl-symbol);
+}
+
+.markdown-body .hljs-link {
+  color: var(--hl-link);
+  text-decoration: underline;
+}
+
+.markdown-body .hljs-addition {
+  border-radius: 3px;
+  background: var(--hl-addition-bg);
+  color: var(--hl-addition);
+}
+
+.markdown-body .hljs-deletion {
+  border-radius: 3px;
+  background: var(--hl-deletion-bg);
+  color: var(--hl-deletion);
+}
+
+.markdown-body .hljs-emphasis {
+  font-style: italic;
+}
+
+.markdown-body .hljs-strong {
+  font-weight: 700;
+}
+
+.markdown-body .hljs-params,
+.markdown-body .hljs-subst {
+  color: var(--hl-text);
+}
+
+.markdown-body .hljs-formula {
+  color: var(--hl-attr);
+}
+
+/* --------------------------------------------------------------------------
+   Mermaid blocks
+   -------------------------------------------------------------------------- */
+.markdown-body .mermaid-block {
+  position: relative;
+  margin: 1.5em 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--pl-stroke) 66%, transparent);
+  border-radius: 12px;
+  background: var(--code-fill);
+  box-shadow:
+    inset 0 1px 0 var(--highlight-top),
+    0 6px 18px color-mix(in srgb, var(--pl-shadow) 20%, transparent);
+}
+
+.markdown-body .mermaid-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
+  padding: 5px 10px 5px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--pl-stroke) 46%, transparent);
+  background: var(--code-head-fill);
+  user-select: none;
+}
+
+.markdown-body .mermaid-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--pl-mute);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.5;
+  text-transform: uppercase;
+}
+
+.markdown-body .mermaid-label::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--pl-blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pl-blue) 16%, transparent);
+}
+
+/* Raw source must stay in the DOM (mermaidRunner / modal read textContent)
+   but is only visible when rendering failed. */
+.markdown-body .mermaid-source {
+  display: none;
+  margin: 0;
+  padding: 11px 14px;
+  overflow-x: auto;
+  border-bottom: 1px solid color-mix(in srgb, var(--pl-stroke) 46%, transparent);
+  background: var(--code-fill);
+  color: var(--pl-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.markdown-body .mermaid-block[data-mermaid-state='error'] .mermaid-source {
+  display: block;
+}
+
+.markdown-body .mermaid-diagram {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 64px;
+  padding: 20px 18px;
+  overflow: auto;
+  background: transparent;
+}
+
+.markdown-body .mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+  cursor: zoom-in;
+}
+
+.markdown-body .mermaid-block[data-mermaid-state='pending'] .mermaid-diagram:empty::before {
+  content: '正在渲染图表…';
+  padding: 8px 0;
+  color: var(--pl-mute);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.markdown-body .mermaid-block[data-mermaid-state='error'] .mermaid-diagram {
+  display: none;
+}
+
+.markdown-body .mermaid-error {
+  padding: 10px 14px;
+  border-top: 1px solid color-mix(in srgb, var(--pl-danger) 30%, transparent);
+  background: var(--danger-soft);
+  color: var(--pl-danger);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.markdown-body .mermaid-error[hidden] {
+  display: none;
+}
+
+.markdown-body li .mermaid-block,
+.markdown-body blockquote .mermaid-block {
+  margin: 0.85em 0;
+}
+
+/* --------------------------------------------------------------------------
+   KaTeX (CSS + fonts are imported by renderer.ts, fully offline)
+   -------------------------------------------------------------------------- */
+.markdown-body .katex {
+  font-size: 1.08em;
+}
+
+.markdown-body .katex-display > .katex {
+  font-size: 1.18em;
+}
+
+.markdown-body .katex-block {
+  margin: 1.2em 0;
+  padding: 4px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+
+.markdown-body .katex-block .katex-display {
+  margin: 0;
+}
+
+.markdown-body .katex-block .katex-display > .katex {
+  max-width: 100%;
+}
+
+.markdown-body .katex-block:has(.katex-error) {
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--pl-danger) 34%, transparent);
+  border-radius: 10px;
+  background: var(--danger-soft);
+  text-align: left;
+}
+
+.markdown-body .math-inline {
+  display: inline;
+}
+
+.markdown-body .math-inline .katex {
+  font-size: 1.08em;
+}
+
+.markdown-body .katex-error {
+  color: var(--pl-danger) !important;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.markdown-body .katex-block .katex-error {
+  display: inline-block;
+  text-align: left;
+}
+
+.markdown-body .math-error-message {
+  display: inline-block;
+  margin-left: 0.35em;
+  color: var(--pl-danger);
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  white-space: normal;
+}
+
+.markdown-body .katex-block .math-error-message {
+  display: block;
+  margin: 0.4em 0 0;
+  text-align: left;
+}
+
+/* --------------------------------------------------------------------------
+   YAML frontmatter card
+   -------------------------------------------------------------------------- */
+.markdown-body details.frontmatter {
+  margin: 0 0 1.8em;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--pl-stroke) 66%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--pl-input) 46%, transparent);
+  box-shadow:
+    inset 0 1px 0 var(--highlight-top),
+    0 4px 14px color-mix(in srgb, var(--pl-shadow) 16%, transparent);
+}
+
+.markdown-body details.frontmatter > summary.frontmatter-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 0;
+  background: var(--code-head-fill);
+  color: var(--pl-mute);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.5;
+  text-transform: uppercase;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.markdown-body details.frontmatter[open] > summary.frontmatter-summary {
+  border-bottom: 1px solid color-mix(in srgb, var(--pl-stroke) 42%, transparent);
+}
+
+.markdown-body details.frontmatter > summary.frontmatter-summary::-webkit-details-marker {
+  display: none;
+}
+
+.markdown-body details.frontmatter > summary.frontmatter-summary::marker {
+  content: '';
+}
+
+.markdown-body details.frontmatter > summary.frontmatter-summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin-right: 2px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.16s ease;
+}
+
+.markdown-body details.frontmatter[open] > summary.frontmatter-summary::before {
+  transform: rotate(45deg);
+}
+
+.markdown-body details.frontmatter > summary.frontmatter-summary:hover {
+  color: var(--pl-blue);
+}
+
+.markdown-body details.frontmatter > summary.frontmatter-summary:focus-visible {
+  outline: 2px solid var(--pl-blue);
+  outline-offset: -2px;
+}
+
+.markdown-body .frontmatter-body {
+  padding: 13px 16px 15px;
+}
+
+.markdown-body .frontmatter-grid {
+  display: grid;
+  grid-template-columns: minmax(96px, max-content) minmax(0, 1fr);
+  align-items: start;
+  column-gap: 20px;
+  row-gap: 7px;
+  margin: 0;
+  padding: 0;
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+.markdown-body .frontmatter-key {
+  margin: 0;
+  padding: 0;
+  color: var(--pl-blue);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.85;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.markdown-body .frontmatter-value {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  color: var(--pl-head);
+  font-size: 13.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.markdown-body .frontmatter-json {
+  display: block;
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--code-border);
+  border-radius: 7px;
+  background: var(--code-fill);
+  color: var(--pl-mono);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.markdown-body .frontmatter-empty {
+  margin: 0;
+  color: var(--pl-mute);
+  font-size: 13px;
+}
+
+.markdown-body .frontmatter-error {
+  margin: 0 0 10px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--pl-danger) 34%, transparent);
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--pl-danger);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.markdown-body .frontmatter-raw-details {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed color-mix(in srgb, var(--pl-stroke) 58%, transparent);
+}
+
+.markdown-body .frontmatter-raw-details > summary {
+  width: fit-content;
+  color: var(--pl-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.6;
+  cursor: pointer;
+  user-select: none;
+  border-radius: 4px;
+}
+
+.markdown-body .frontmatter-raw-details > summary:hover {
+  color: var(--pl-blue);
+}
+
+.markdown-body .frontmatter-raw {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--code-border);
+  border-radius: 8px;
+  background: var(--code-fill);
+  color: var(--pl-mono);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* --------------------------------------------------------------------------
+   Images + offline placeholders
+   -------------------------------------------------------------------------- */
+.markdown-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  vertical-align: middle;
+}
+
+.markdown-body .remote-image-blocked,
+.markdown-body .local-image-unresolved {
+  display: inline-block;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px dashed var(--control-border-strong);
+  border-radius: 8px;
+  background: var(--code-fill);
+  color: var(--pl-text-secondary);
+  font-size: 0.86em;
+  line-height: 1.55;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  vertical-align: middle;
+}
+
+/* --------------------------------------------------------------------------
+   Footnotes
+   -------------------------------------------------------------------------- */
+.markdown-body .footnotes-sep {
+  margin: 2.6em 0 1.2em;
+}
+
+.markdown-body .footnotes {
+  margin: 0;
+  color: var(--pl-text-secondary);
+  font-size: 0.86em;
+  line-height: 1.65;
+}
+
+.markdown-body .footnotes-list {
+  margin: 0;
+  padding-left: 1.55em;
+}
+
+.markdown-body .footnote-item {
+  margin: 0 0 0.45em;
+  scroll-margin-top: 24px;
+}
+
+.markdown-body .footnote-item p {
+  margin: 0 0 0.3em;
+}
+
+.markdown-body .footnote-item > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body .footnote-ref {
+  margin: 0 0.06em;
+  font-size: 0.76em;
+  line-height: 0;
+  vertical-align: super;
+}
+
+.markdown-body .footnote-ref a {
+  padding: 0 2px;
+  border-radius: 3px;
+  color: var(--pl-blue);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.markdown-body .footnote-ref a:hover {
+  text-decoration: underline;
+}
+
+.markdown-body .footnote-backref {
+  margin-left: 0.3em;
+  color: var(--pl-blue);
+  font-size: 0.9em;
+  text-decoration: none;
+}
+
+.markdown-body .footnote-backref:hover {
+  text-decoration: underline;
+}
+
+/* --------------------------------------------------------------------------
+   Responsive rhythm
+   -------------------------------------------------------------------------- */
+@media (max-width: 1200px) {
+  .markdown-body {
+    padding: 28px 34px 84px;
+  }
+}
+
+@media (max-width: 900px) {
+  .markdown-body {
+    padding: 24px 26px 72px;
+  }
+}
+
+@media (max-width: 600px) {
+  .markdown-body {
+    padding: 18px 16px 56px;
+    line-height: 1.68;
+  }
+
+  .markdown-body h1 {
+    font-size: 1.66em;
+  }
+
+  .markdown-body h2 {
+    font-size: 1.36em;
+  }
+
+  .markdown-body .frontmatter-grid {
+    grid-template-columns: 1fr;
+    row-gap: 2px;
+  }
+
+  .markdown-body .frontmatter-key {
+    margin-top: 6px;
+    line-height: 1.6;
+  }
+
+  .markdown-body .frontmatter-value {
+    margin-bottom: 4px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Print / PDF export
+   The print token overrides in theme.css force a white background and dark
+   ink, and app.css strips the shell/glass chrome. These rules make the
+   rendered document itself print-ready even if read standalone.
+   -------------------------------------------------------------------------- */
+@media print {
+  .markdown-body {
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    background: #ffffff !important;
+    color: #1f2328 !important;
+    font-size: 11pt;
+    line-height: 1.58;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .markdown-body h1,
+  .markdown-body h2,
+  .markdown-body h3,
+  .markdown-body h4,
+  .markdown-body h5,
+  .markdown-body h6 {
+    color: #1f2328 !important;
+    break-after: avoid-page;
+    page-break-after: avoid;
+  }
+
+  .markdown-body h1,
+  .markdown-body h2 {
+    border-bottom-color: #d0d7de !important;
+  }
+
+  .markdown-body a {
+    color: inherit !important;
+    text-decoration: underline;
+  }
+
+  .markdown-body .code-copy,
+  .markdown-body .mermaid-toolbar,
+  .markdown-body .mermaid-open {
+    display: none !important;
+  }
+
+  .markdown-body pre,
+  .markdown-body .code-block,
+  .markdown-body table,
+  .markdown-body tr,
+  .markdown-body img,
+  .markdown-body blockquote,
+  .markdown-body .markdown-alert,
+  .markdown-body .mermaid-block,
+  .markdown-body .frontmatter {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .markdown-body .code-block,
+  .markdown-body .mermaid-block,
+  .markdown-body .frontmatter,
+  .markdown-body .markdown-alert,
+  .markdown-body .table-wrap,
+  .markdown-body blockquote {
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .markdown-body .code-block,
+  .markdown-body .mermaid-block,
+  .markdown-body .table-wrap {
+    background: #ffffff !important;
+    border-color: #d0d7de !important;
+  }
+
+  .markdown-body .code-header,
+  .markdown-body .mermaid-toolbar,
+  .markdown-body details.frontmatter > summary.frontmatter-summary,
+  .markdown-body .frontmatter-body {
+    background: #ffffff !important;
+    color: #333333 !important;
+  }
+
+  .markdown-body details.frontmatter {
+    background: #ffffff !important;
+    border-color: #d0d7de !important;
+  }
+
+  .markdown-body .mermaid-diagram {
+    background: #ffffff !important;
+  }
+
+  .markdown-body .code-block {
+    overflow: visible;
+  }
+
+  .markdown-body .code-block pre {
+    overflow: visible;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    font-size: 9.5pt;
+    line-height: 1.55;
+    background: #f6f8fa !important;
+    color: #24292f !important;
+  }
+
+  .markdown-body .table-wrap {
+    overflow: visible !important;
+  }
+
+  .markdown-body th {
+    background: #f6f8fa !important;
+    color: #1f2328 !important;
+  }
+
+  .markdown-body tbody tr:nth-child(2n) {
+    background: #f6f8fa !important;
+  }
+
+  .markdown-body td,
+  .markdown-body th {
+    border-bottom-color: #d0d7de !important;
+  }
+
+  .markdown-body table {
+    font-size: 9.5pt;
+  }
+
+  .markdown-body thead {
+    display: table-header-group;
+  }
+
+  .markdown-body th,
+  .markdown-body td {
+    padding: 5px 8px;
+  }
+
+  .markdown-body .mermaid-diagram {
+    overflow: visible;
+    padding: 12px;
+  }
+
+  .markdown-body .mermaid-diagram svg {
+    max-width: 100% !important;
+    height: auto !important;
+    cursor: default;
+  }
+
+  .markdown-body .mermaid-diagram:empty {
+    display: none;
+  }
+
+  .markdown-body .katex-block {
+    overflow: visible !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .markdown-body .remote-image-blocked,
+  .markdown-body .local-image-unresolved {
+    border-color: #999999 !important;
+    background: #ffffff !important;
+    color: #555555 !important;
+  }
+
+  .markdown-body .hljs-addition,
+  .markdown-body .hljs-deletion {
+    background: transparent !important;
+  }
+}

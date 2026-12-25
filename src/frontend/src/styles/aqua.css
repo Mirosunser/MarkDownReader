@@ -1,0 +1,402 @@
+/* ==========================================================================
+   Aqua liquid glass — original clean-room visual layer + live appearance
+   ========================================================================== */
+
+/* --- L0 background layer ------------------------------------------------ */
+.background-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.app-shell > .topbar,
+.app-shell > .app-body,
+.app-shell > .statusbar,
+.app-shell > .settings-view {
+  position: relative;
+  z-index: 1;
+}
+
+.bg-fluid-field {
+  position: absolute;
+  inset: -18%;
+  background:
+    radial-gradient(42% 50% at 16% 24%, hsl(var(--aqua-fluid-hue, 215) var(--aqua-fluid-sat, 38%) 63% / 0.54), transparent 72%),
+    radial-gradient(48% 54% at 84% 26%, hsl(calc(var(--aqua-fluid-hue, 215) + 68deg) var(--aqua-fluid-sat, 38%) 62% / 0.41), transparent 74%),
+    radial-gradient(50% 56% at 53% 92%, hsl(calc(var(--aqua-fluid-hue, 215) - 58deg) var(--aqua-fluid-sat, 38%) 52% / 0.38), transparent 74%);
+  filter: blur(42px) brightness(var(--aqua-bg-brightness, 1));
+  opacity: 0.95;
+  transform: scale(1.04);
+  will-change: transform;
+}
+
+html[data-style='aqua'][data-bg-source='fluid'] .app-shell {
+  background: var(--pl-bg);
+}
+
+html[data-style='lab'][data-bg-source='fluid'] .bg-fluid-field {
+  display: none;
+}
+
+.bg-image-field,
+.bg-video-field {
+  position: absolute;
+  inset: calc(var(--aqua-wallpaper-blur, 0px) * -1);
+  background-size: cover;
+  background-position: center;
+  filter: blur(var(--aqua-wallpaper-blur, 0px)) brightness(var(--aqua-bg-brightness, 1));
+  transform: scale(1.035);
+}
+
+.bg-video-field {
+  inset: calc(var(--aqua-video-blur, 6px) * -1);
+  width: calc(100% + var(--aqua-video-blur, 6px) * 2);
+  height: calc(100% + var(--aqua-video-blur, 6px) * 2);
+  max-width: none;
+  object-fit: cover;
+  filter: blur(var(--aqua-video-blur, 6px))
+    brightness(calc(var(--aqua-video-brightness, 0.45) * var(--aqua-bg-brightness, 1)));
+}
+
+.bg-media-frost {
+  display: none;
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--pl-bg) var(--aqua-wallpaper-frost, 0%), transparent);
+}
+
+.bg-image .bg-media-frost,
+.bg-video .bg-media-frost {
+  display: block;
+}
+
+.bg-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(95% 80% at 50% -10%, transparent 38%, color-mix(in srgb, var(--pl-bg) 20%, transparent) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--pl-bg) 8%, transparent), color-mix(in srgb, var(--pl-bg) 28%, transparent));
+  opacity: 0.72;
+}
+
+html[data-bg-source='image'] .bg-scrim,
+html[data-bg-source='video'] .bg-scrim {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--pl-bg) 28%, transparent), color-mix(in srgb, var(--pl-bg) 42%, transparent));
+}
+
+/* Breathing / fluid motion are opt-in and cheap CSS transforms. */
+html[data-fluid-animated='true'] .bg-fluid-field {
+  animation: aqua-fluid-drift 26s ease-in-out infinite alternate;
+}
+
+@keyframes aqua-fluid-drift {
+  0% { transform: translate3d(-1.2%, -1%, 0) scale(1.04) rotate(-1.5deg); }
+  50% { transform: translate3d(1.2%, 0.8%, 0) scale(1.07) rotate(1deg); }
+  100% { transform: translate3d(-0.4%, 1.4%, 0) scale(1.05) rotate(2deg); }
+}
+
+html[data-ambient-breath='true'] .ambient-blob {
+  animation: aqua-ambient-breath 11s ease-in-out infinite alternate;
+}
+
+html[data-ambient-breath='true'] .ambient-blob-alt {
+  animation-duration: 14s;
+  animation-delay: -4s;
+}
+
+html[data-ambient-breath='true'] .ambient-blob-green {
+  animation-duration: 17s;
+  animation-delay: -7s;
+}
+
+@keyframes aqua-ambient-breath {
+  from { transform: translate3d(0, 0, 0) scale(1); opacity: calc(var(--ambient-blue-op) * var(--ambient-strength)); }
+  to { transform: translate3d(2%, -2%, 0) scale(1.08); opacity: calc(var(--ambient-blue-op) * var(--ambient-strength) * 1.45); }
+}
+
+/* --- Typography / reading width live controls --------------------------- */
+.markdown-body {
+  max-width: var(--content-max-width, 920px);
+  line-height: var(--body-line-height, 1.72);
+}
+
+.markdown-body .code-block pre,
+.markdown-body pre {
+  font-size: var(--code-font-size, 13px);
+}
+
+/* Text halo is only active over photographic / video backgrounds. */
+html[data-text-halo='true'][data-bg-source='image'] .app-shell,
+html[data-text-halo='true'][data-bg-source='video'] .app-shell {
+  text-shadow: var(--aqua-text-halo);
+}
+
+html[data-text-halo='true'][data-bg-source='image'] .app-shell :is(code, pre, kbd, input, textarea, .cm-editor, .katex, .mermaid-block),
+html[data-text-halo='true'][data-bg-source='video'] .app-shell :is(code, pre, kbd, input, textarea, .cm-editor, .katex, .mermaid-block) {
+  text-shadow: none !important;
+}
+
+/* --- Glass material: live blur + mirror rim ------------------------------ */
+html[data-style][data-glass='on'] .topbar,
+html[data-style][data-glass='on'] .sidebar,
+html[data-style][data-glass='on'] .outline-panel,
+html[data-style][data-glass='on'] .main-pane,
+html[data-style][data-glass='on'] .statusbar,
+html[data-style][data-glass='on'] .settings-glass-card,
+html[data-style][data-glass='on'] .modal-card,
+html[data-style][data-glass='on'] .quick-open,
+html[data-style][data-glass='on'] .mermaid-modal,
+html[data-style][data-glass='on'] .context-menu,
+html[data-style][data-glass='on'] .root-switcher-menu,
+html[data-style][data-glass='on'] .update-banner,
+html[data-style][data-glass='on'] .toast,
+html[data-style][data-glass='on'] .welcome-tips {
+  backdrop-filter: blur(var(--aqua-blur, 20px)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--aqua-blur, 20px)) saturate(140%);
+}
+
+html[data-style] .context-menu,
+html[data-style] .root-switcher-menu,
+html[data-style] .quick-open,
+html[data-style] .modal-card,
+html[data-style] .mermaid-modal,
+html[data-style] .settings-popover,
+html[data-style] .update-banner,
+html[data-style] .toast {
+  backdrop-filter: blur(var(--aqua-popup-blur, 20px)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--aqua-popup-blur, 20px)) saturate(140%);
+}
+
+html[data-style='aqua'] .topbar,
+html[data-style='aqua'] .sidebar,
+html[data-style='aqua'] .outline-panel,
+html[data-style='aqua'] .main-pane,
+html[data-style='aqua'] .statusbar,
+html[data-style='aqua'] .settings-glass-card {
+  box-shadow: var(--aqua-rim), var(--card-shadow);
+}
+
+html[data-style='aqua'] .topbar,
+html[data-style='aqua'] .sidebar,
+html[data-style='aqua'] .outline-panel,
+html[data-style='aqua'] .main-pane,
+html[data-style='aqua'] .statusbar,
+html[data-style='aqua'] .settings-glass-card {
+  background-image: linear-gradient(var(--aqua-glass-tint, transparent), var(--aqua-glass-tint, transparent));
+}
+
+html[data-style='aqua'] .modal-card,
+html[data-style='aqua'] .quick-open,
+html[data-style='aqua'] .mermaid-modal {
+  box-shadow: var(--aqua-rim), var(--popup-shadow);
+}
+
+/* --- Aqua palette bases (selected scheme colors are set inline) ---------- */
+html[data-style='aqua'][data-theme='dark'] {
+  --pl-bg: #0C121B;
+  --pl-bg-alt: #111A27;
+  --pl-top: #0C121B;
+  --pl-card: #111A27;
+  --pl-card-tint: #172539;
+  --pl-input: #101927;
+  --pl-mute: #B8BABC;
+  --pl-mute-dim: #8E9093;
+  --pl-nav-idle: #B8BABC;
+  --pl-footer: #8E9093;
+  --pl-stroke: rgba(148, 180, 220, 0.16);
+  --pl-input-stroke: rgba(173, 200, 234, 0.22);
+  --pl-green: #4AC88C;
+  --pl-warning: #E8B567;
+  --pl-danger: #F07878;
+  --pl-danger-bg: rgba(240, 120, 120, 0.16);
+  --pl-secondary: rgba(207, 224, 245, 0.08);
+  --pl-ghost: rgba(207, 224, 245, 0.055);
+  --pl-data-alt: #101B2A;
+  --pl-top-ink: var(--app-text, #EBECEE);
+  --pl-top-mute: #B8BABC;
+  --pl-top-hover: #1A2636;
+  --pl-top-active-bg: rgba(255, 255, 255, 0.12);
+  --pl-top-stroke: rgba(148, 180, 220, 0.16);
+  --pl-alert-note: #87B7FF;
+  --pl-alert-tip: #63DCA5;
+  --pl-alert-important: #C2A4FF;
+  --pl-alert-warning: #EFBE6B;
+  --pl-alert-caution: #FF8A92;
+}
+
+html[data-style='aqua'][data-theme='light'] {
+  --pl-bg: #F2F5FA;
+  --pl-bg-alt: #E7EDF6;
+  --pl-top: #FFFFFF;
+  --pl-card: #FFFFFF;
+  --pl-card-tint: #EEF4FB;
+  --pl-input: #F6F9FD;
+  --pl-mute: #526074;
+  --pl-mute-dim: #738196;
+  --pl-nav-idle: #526074;
+  --pl-footer: #738196;
+  --pl-stroke: rgba(255, 255, 255, 0.72);
+  --pl-input-stroke: rgba(49, 83, 129, 0.20);
+  --pl-green: #1E9E68;
+  --pl-warning: #B07812;
+  --pl-danger: #D94F5C;
+  --pl-danger-bg: rgba(217, 79, 92, 0.12);
+  --pl-secondary: rgba(255, 255, 255, 0.46);
+  --pl-ghost: rgba(255, 255, 255, 0.38);
+  --pl-data-alt: #F2F6FA;
+  --pl-top-ink: var(--app-text, #1C2430);
+  --pl-top-mute: #526074;
+  --pl-top-hover: #E7EEF8;
+  --pl-top-active-bg: rgba(74, 127, 217, 0.14);
+  --pl-top-stroke: rgba(255, 255, 255, 0.72);
+  --pl-alert-note: #256FD1;
+  --pl-alert-tip: #168253;
+  --pl-alert-important: #7442B8;
+  --pl-alert-warning: #9A6700;
+  --pl-alert-caution: #C4344D;
+}
+
+html[data-style='aqua'][data-theme='sepia'] {
+  --pl-bg: #ECE5D0;
+  --pl-bg-alt: #E1D6B8;
+  --pl-top: #F2EBD7;
+  --pl-card: #FBF5E2;
+  --pl-card-tint: #EFE5C9;
+  --pl-input: #FAF3DE;
+  --pl-mute: #5D553D;
+  --pl-mute-dim: #7B7154;
+  --pl-nav-idle: #5D553D;
+  --pl-footer: #7B7154;
+  --pl-stroke: rgba(255, 250, 234, 0.72);
+  --pl-input-stroke: rgba(93, 78, 42, 0.22);
+  --pl-green: #4A7F43;
+  --pl-warning: #9A6700;
+  --pl-danger: #B45C4A;
+  --pl-danger-bg: rgba(180, 92, 74, 0.14);
+  --pl-secondary: rgba(255, 250, 234, 0.40);
+  --pl-ghost: rgba(255, 250, 234, 0.30);
+  --pl-data-alt: #F1E9CF;
+  --pl-top-ink: var(--app-text, #262216);
+  --pl-top-mute: #5D553D;
+  --pl-top-hover: #EAE1C2;
+  --pl-top-active-bg: rgba(85, 128, 58, 0.16);
+  --pl-top-stroke: rgba(255, 250, 234, 0.72);
+  --pl-alert-note: #2D6CA5;
+  --pl-alert-tip: #3E7D3E;
+  --pl-alert-important: #6C4B9B;
+  --pl-alert-warning: #8F6A0A;
+  --pl-alert-caution: #A94636;
+}
+
+/* --- Aqua shape language: pill selection, deeper radii, glints ---------- */
+html[data-style='aqua'] .topbar {
+  border-radius: 18px;
+}
+
+html[data-style='aqua'] .sidebar,
+html[data-style='aqua'] .outline-panel,
+html[data-style='aqua'] .main-pane {
+  border-radius: 16px;
+}
+
+html[data-style='aqua'] .segmented {
+  border-radius: 999px;
+  padding: 3px;
+}
+
+html[data-style='aqua'] .segmented button {
+  border-radius: 999px;
+}
+
+html[data-style='aqua'] .segmented button.active {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--pl-blue) 28%, transparent), color-mix(in srgb, var(--pl-blue) 13%, transparent));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 0 1px color-mix(in srgb, var(--pl-blue) 28%, transparent),
+    0 2px 10px -2px color-mix(in srgb, var(--pl-blue) 32%, transparent);
+}
+
+html[data-style='aqua'] .tab {
+  border-radius: 999px;
+}
+
+html[data-style='aqua'] .tab.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.035));
+  box-shadow: var(--aqua-rim);
+}
+
+html[data-style='aqua'] .sidebar-tabs button,
+html[data-style='aqua'] .sidebar-tabs button.active,
+html[data-style='aqua'] .outline-row,
+html[data-style='aqua'] .status-chip,
+html[data-style='aqua'] .settings-live-pill {
+  border-radius: 999px;
+}
+
+html[data-style='aqua'] .sidebar-tabs button.active {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--pl-blue) 22%, transparent), color-mix(in srgb, var(--pl-blue) 10%, transparent));
+  box-shadow: inset 0 1px 0 var(--highlight-top);
+}
+
+html[data-style='aqua'] .tree-row {
+  border-radius: 9px;
+}
+
+html[data-style='aqua'] .btn-primary {
+  background: linear-gradient(135deg, var(--app-accent, var(--pl-blue)), var(--app-accent-2, var(--pl-accent-alt)));
+  box-shadow: var(--aqua-rim), 0 8px 22px -10px color-mix(in srgb, var(--pl-blue) 55%, transparent);
+}
+
+html[data-style='aqua'] .icon-button.active,
+html[data-style='aqua'] .topbar-button.active,
+html[data-style='aqua'] .topbar-button:hover:not(:disabled),
+html[data-style='aqua'] .icon-button:hover:not(:disabled) {
+  border-radius: 999px;
+}
+
+html[data-style='aqua'] .brand-mark {
+  box-shadow: var(--aqua-rim), 0 6px 16px -8px color-mix(in srgb, var(--pl-blue) 55%, transparent);
+}
+
+/* --- Motion switches ---------------------------------------------------- */
+html[data-capsule-motion='false'] :is(.btn, .icon-button, .topbar-button, .segmented button, .tab, .tree-row, .outline-item, .outline-toggle, .outline-row, .settings-nav-item, .settings-toggle, .settings-reset-one) {
+  transition-duration: 0.001ms !important;
+}
+
+html[data-hover-glow='false'] :is(.btn:hover, .icon-button:hover, .topbar-button:hover, .settings-nav-item:hover, .outline-toggle:hover) {
+  transform: none !important;
+  box-shadow: none !important;
+  filter: none !important;
+}
+
+/* --- Print: always pure white paper in every theme / glass state -------- */
+@media print {
+  .background-layer,
+  .bg-fluid-field,
+  .bg-image-field,
+  .bg-video-field,
+  .bg-media-frost,
+  .bg-scrim,
+  .settings-view {
+    display: none !important;
+  }
+
+  .app-shell {
+    background: #ffffff !important;
+  }
+
+  .markdown-body {
+    max-width: none !important;
+    font-size: 11pt !important;
+    line-height: 1.55 !important;
+    text-shadow: none !important;
+  }
+
+  .markdown-body .code-block pre,
+  .markdown-body pre {
+    font-size: 9.5pt !important;
+  }
+}

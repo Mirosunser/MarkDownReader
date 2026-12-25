@@ -1,0 +1,25 @@
+# Build & publish outputs
+src/MarkDownReader.Host/bin/
+src/MarkDownReader.Host/obj/
+src/MarkDownReader.Host/wwwroot/
+publish/
+artifacts/
+*.zip
+
+# Node / pnpm
+node_modules/
+src/frontend/node_modules/
+src/frontend/dist/
+*.log
+
+# IDE / OS
+.vs/
+.vscode/
+*.user
+*.suo
+*.cache
+.DS_Store
+Thumbs.db
+
+# Temporary E2E test captures (keep curated docs/preview-*.png)
+docs/test-*.png
