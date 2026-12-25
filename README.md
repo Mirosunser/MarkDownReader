@@ -47,7 +47,7 @@ Lab 实验室玻璃（可切换预设，旧版截图保留）：[夜间](docs/pr
 MarkDownReader/
 ├── MarkDownReader.sln
 ├── README.md
-├── docs/                              方案/调研文档（未改动） + preview-*.png 实机预览
+├── docs/                              实机预览截图（preview-*.png）与原型预览（ui-glass-preview.html）
 ├── scripts/
 │   ├── build.ps1                      安装依赖、类型检查、构建前端与 Host；-SkipInstall 可跳过安装，-Publish 同步 publish/
 │   └── dev.ps1                        Vite Dev Server + Host --dev 联调
@@ -102,7 +102,7 @@ pwsh -File .\scripts\build.ps1 -Publish
 .\publish\MarkDownReader.exe "D:\MarkDownReader"
 
 # 打开单个文件
-.\src\MarkDownReader.Host\bin\Release\net9.0-windows\MarkDownReader.exe "D:\MarkDownReader\docs\plan-mvp.md"
+.\src\MarkDownReader.Host\bin\Release\net9.0-windows\MarkDownReader.exe "D:\MarkDownReader\README.md"
 
 # 开发联调（Vite 127.0.0.1:5173 + Host --dev）
 pwsh -File .\scripts\dev.ps1
@@ -172,7 +172,7 @@ Get-ChildItem "D:\MarkDownReader\src\MarkDownReader.Host\wwwroot" -Recurse | Sel
 - 导出 PDF 打印的是当前内容的渲染视图（含未保存的编辑），打印样式自动隐藏应用界面。
 - `@media print` 在任意主题 / 毛玻璃 / Aqua / Lab 状态下强制纯白纸面 + 深色文字，隐藏壁纸、图片/视频背景、光晕、文字描边、透明、阴影、设置界面与其它界面元素，并重置正文字号/行高/阅读宽度。
 - 外部文件被重命名/删除时，监听器会刷新文件树并给打开标签提示；不会静默丢失未保存内容。
-- 设计依据见 [docs/plan-mvp.md](docs/plan-mvp.md)、[docs/plan-ui-glass-redesign.md](docs/plan-ui-glass-redesign.md)、[docs/plan-ui-aqua-settings.md](docs/plan-ui-aqua-settings.md)；原始调研见 [docs/github-markdown-readers-research.md](docs/github-markdown-readers-research.md)。Aqua 液态玻璃与设置页为原创 clean-room 实现（包含 8 套双色配色、CSS 流体场、壁纸服务等），未复制 AGPL 插件源码或静态壁纸/字体；`docs/` 下既有 md/html 未改动。
+- Aqua 液态玻璃与设置页为原创 clean-room 实现（包含 8 套双色配色、CSS 流体场、壁纸服务等），未复制 AGPL 插件源码或静态壁纸/字体。
 
 ## 开源协议
 

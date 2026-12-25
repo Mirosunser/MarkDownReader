@@ -1,7 +1,7 @@
 /* ==========================================================================
    MarkDownReader — Lab Glass application shell
    --------------------------------------------------------------------------
-   Three glass layers (see theme.css for tokens and docs/plan-ui-glass-redesign):
+   Three glass layers (see theme.css for tokens):
      L0  .ambient-canvas  fixed static colour blobs behind everything
      L1  .topbar / .sidebar / .main-pane / .outline-panel / .statusbar
          floating 14px glass cards with a GlassHighlight overlay
