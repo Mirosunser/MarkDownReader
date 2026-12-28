@@ -7,6 +7,7 @@ import './styles/markdown.css';
 import './styles/app.css';
 import './styles/aqua.css';
 import './styles/settings.css';
+import './styles/workbench.css';
 
 initBridge();
 installHostEventListeners();

@@ -3,6 +3,8 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import { LocateFixed, Minus, Plus } from 'lucide-react';
 import { BRANCH_COLORS, computeMindMapLayout, edgeBezierPath } from '../outliner/layout';
 import type { MindMapDirection, OutlineNode } from '../outliner/types';
+import { useAppStore } from '../state/useAppStore';
+import { copyText } from '../utils/clipboard';
 
 interface MindMapCanvasProps {
   zoomRoot: OutlineNode;
@@ -10,6 +12,11 @@ interface MindMapCanvasProps {
   collapsedIds: Set<string>;
   direction: MindMapDirection;
   showRaw: boolean;
+  /** Global "完整文本" mode: every node renders its full text. */
+  fullText: boolean;
+  /** Individually expanded node ids (single-node full text toggle). */
+  expandedTextIds: Set<string>;
+  onToggleExpandedText: (id: string) => void;
   fitNonce: number;
   onSelectNode: (id: string) => void;
   onToggleCollapse: (id: string) => void;
@@ -44,6 +51,9 @@ export function MindMapCanvas({
   collapsedIds,
   direction,
   showRaw,
+  fullText,
+  expandedTextIds,
+  onToggleExpandedText,
   fitNonce,
   onSelectNode,
   onToggleCollapse,
@@ -66,12 +76,92 @@ export function MindMapCanvas({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  // Id of a node whose full-text inspector the user explicitly closed. Cleared
+  // automatically whenever selection moves elsewhere (or the node is clicked again).
+  const [dismissedInspectorId, setDismissedInspectorId] = useState<string | null>(null);
+  // Narrow canvas panes lift the reading inspector above the zoom HUD.
+  const [narrowCanvas, setNarrowCanvas] = useState(false);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
   const composingRef = useRef(false);
+  const showToast = useAppStore((state) => state.showToast);
 
   const layout = useMemo(
-    () => computeMindMapLayout(zoomRoot, collapsedIds, direction, showRaw),
-    [zoomRoot, collapsedIds, direction, showRaw],
+    () =>
+      computeMindMapLayout(zoomRoot, collapsedIds, direction, showRaw, {
+        fullText,
+        expandedTextIds,
+      }),
+    [zoomRoot, collapsedIds, direction, showRaw, fullText, expandedTextIds],
   );
+
+  // Selecting another node must never leave the previous node's reading card
+  // on screen; returning to a previously closed node re-opens it.
+  useEffect(() => {
+    setDismissedInspectorId(null);
+  }, [activeNodeId]);
+
+  // Auto-grow the in-place editor with its content, then scroll internally once
+  // it reaches the 200px cap (see .mm-node-editor in mindmap.css).
+  useEffect(() => {
+    if (!editingId) return;
+    const el = editorRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.overflowY = 'hidden';
+    // offsetHeight/clientHeight difference = vertical border (box-sizing: border-box).
+    const border = el.offsetHeight - el.clientHeight;
+    const fullHeight = el.scrollHeight + border;
+    el.style.height = `${Math.min(200, Math.max(30, fullHeight))}px`;
+    el.style.overflowY = fullHeight > 200 ? 'auto' : 'hidden';
+  }, [editingId, editDraft]);
+
+  // The reading inspector is for clipped/note nodes and for a node the user
+  // individually expanded (so 收起此节点 remains reachable after expansion).
+  // A node that only inherits the global fullText mode and has no note stays quiet.
+  const inspectedNode = useMemo(() => {
+    if (!activeNodeId) return null;
+    const ln = layout.nodes.find((node) => node.id === activeNodeId);
+    if (!ln) return null;
+    if (!ln.truncated && !ln.node.note && !expandedTextIds.has(ln.id)) return null;
+    if (dismissedInspectorId === ln.id) return null;
+    // While editing this node in place, the editor itself is the full-text view;
+    // hide the card so it cannot cover the auto-growing textarea.
+    if (editingId === ln.id) return null;
+    return ln;
+  }, [layout.nodes, activeNodeId, dismissedInspectorId, editingId, expandedTextIds]);
+
+  const handleCopyFullText = useCallback(
+    async (text: string) => {
+      const ok = await copyText(text);
+      showToast(
+        ok ? '已复制节点全文' : '复制失败，请手动选中文本复制',
+        ok ? 'success' : 'error',
+      );
+    },
+    [showToast],
+  );
+
+  const inspectedMainText = inspectedNode
+    ? inspectedNode.node.kind === 'raw'
+      ? inspectedNode.node.rawMarkdown || inspectedNode.node.text
+      : inspectedNode.node.text
+    : '';
+  const inspectedCopyText = inspectedNode
+    ? [inspectedMainText, inspectedNode.node.note]
+        .filter((part): part is string => Boolean(part && part.trim()))
+        .join('\n\n')
+    : '';
+
+  // Escape closes the reading card (while editing, the card is hidden and
+  // Escape keeps its existing "cancel edit" meaning).
+  useEffect(() => {
+    if (!inspectedNode) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDismissedInspectorId(inspectedNode.id);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inspectedNode]);
 
   const fitToView = useCallback(() => {
     const el = wrapRef.current;
@@ -130,6 +220,7 @@ export function MindMapCanvas({
       const w = el.clientWidth;
       const h = el.clientHeight;
       if (w <= 0 || h <= 0) return;
+      setNarrowCanvas(w < 640);
       const previous = lastSizeRef.current;
       if (previous && previous.w === w && previous.h === h) return;
       lastSizeRef.current = { w, h };
@@ -209,7 +300,7 @@ export function MindMapCanvas({
   const onMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const target = event.target as HTMLElement;
-    if (target.closest('.mm-node, .mm-zoom-badge, .mm-context-menu')) return;
+    if (target.closest('.mm-node, .mm-zoom-badge, .mm-context-menu, .mm-text-inspector')) return;
     setEditingId(null);
     setContextMenu(null);
     setPanning(true);
@@ -249,6 +340,8 @@ export function MindMapCanvas({
     const el = wrapRef.current;
     if (!el) return;
     const onWheel = (event: WheelEvent) => {
+      // Let the reading inspector scroll its own content instead of zooming the map.
+      if ((event.target as HTMLElement | null)?.closest('.mm-text-inspector')) return;
       if (!(event.ctrlKey || event.metaKey || Math.abs(event.deltaY) >= 4)) return;
       event.preventDefault();
       const rect = el.getBoundingClientRect();
@@ -290,12 +383,12 @@ export function MindMapCanvas({
   return (
     <div
       ref={wrapRef}
-      className={`mm-canvas-wrap${panning ? ' panning' : ''}`}
+      className={`mm-canvas-wrap${panning ? ' panning' : ''}${narrowCanvas ? ' narrow' : ''}`}
       tabIndex={0}
       onMouseDown={onMouseDown}
       onKeyDown={onCanvasKeyDown}
       onDoubleClick={(event) => {
-        if ((event.target as HTMLElement).closest('.mm-node')) return;
+        if ((event.target as HTMLElement).closest('.mm-node, .mm-text-inspector')) return;
         fitToView();
       }}
     >
@@ -347,6 +440,7 @@ export function MindMapCanvas({
                 `kind-${ln.node.kind}`,
                 ln.node.kind === 'task' && ln.node.checked ? 'task-checked' : '',
                 isSelected ? 'selected' : '',
+                isEditing ? 'editing' : '',
                 dropTargetId === ln.id ? 'drop-target' : '',
               ]
                 .filter(Boolean)
@@ -390,6 +484,7 @@ export function MindMapCanvas({
               }}
               onClick={(event) => {
                 event.stopPropagation();
+                setDismissedInspectorId(null);
                 onSelectNode(ln.id);
                 wrapRef.current?.focus({ preventScroll: true });
               }}
@@ -402,6 +497,7 @@ export function MindMapCanvas({
               onContextMenu={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
+                setDismissedInspectorId(null);
                 onSelectNode(ln.id);
                 setContextMenu({
                   x: Math.min(event.clientX, window.innerWidth - 210),
@@ -423,6 +519,7 @@ export function MindMapCanvas({
               <div className="mm-node-content">
                 {isEditing ? (
                   <textarea
+                    ref={editorRef}
                     className="mm-node-editor"
                     rows={1}
                     autoFocus
@@ -439,6 +536,8 @@ export function MindMapCanvas({
                     onKeyDown={(event) => {
                       if (composingRef.current) return;
                       if (event.key === 'Enter' && !event.shiftKey) {
+                        // Enter commits; Shift+Enter falls through so the textarea
+                        // inserts a literal newline without committing.
                         event.preventDefault();
                         commitEdit(ln.id);
                       } else if (event.key === 'Escape') {
@@ -455,6 +554,38 @@ export function MindMapCanvas({
                   <span className="mm-node-note">{ln.node.note.split('\n')[0]}</span>
                 )}
               </div>
+
+              {/* Full-text / note reading hint. Sits on the card's bottom-right
+                  corner and protrudes below the card so it never covers the
+                  text or the side-mounted add / collapse buttons. */}
+              {(ln.truncated || Boolean(ln.node.note) || expandedTextIds.has(ln.id)) && !isEditing && (
+                <button
+                  type="button"
+                  className={`mm-text-badge${inspectedNode?.id === ln.id ? ' active' : ''}`}
+                  title={
+                    expandedTextIds.has(ln.id)
+                      ? '收起此节点全文'
+                      : ln.truncated
+                        ? '查看全文'
+                        : '查看完整备注'
+                  }
+                  aria-label={
+                    expandedTextIds.has(ln.id)
+                      ? '收起此节点全文'
+                      : ln.truncated
+                        ? '查看全文'
+                        : '查看完整备注'
+                  }
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setDismissedInspectorId(null);
+                    onSelectNode(ln.id);
+                    wrapRef.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  {expandedTextIds.has(ln.id) ? '收起' : ln.truncated ? '全文' : '⋯'}
+                </button>
+              )}
 
               {/* Add child quick button */}
               {ln.node.kind !== 'raw' && !isEditing && (
@@ -508,6 +639,99 @@ export function MindMapCanvas({
           <LocateFixed size={13} />
         </button>
       </div>
+
+      {/* Full-text / note reading inspector. Only shown for truncated or
+          note-bearing nodes; anchored bottom-left so it never overlaps the
+          bottom-right zoom HUD (narrow panes lift it above the HUD via CSS). */}
+      {inspectedNode && (
+        <aside
+          className="mm-text-inspector"
+          role="dialog"
+          aria-label="节点全文阅读"
+          onMouseDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
+          <div className="mm-inspector-head">
+            <div className="mm-inspector-heading">
+              <span className="mm-inspector-title">全文阅读</span>
+              {inspectedNode.node.kind === 'raw' && inspectedNode.node.rawLabel ? (
+                <span className="mm-inspector-chip">{inspectedNode.node.rawLabel}</span>
+              ) : null}
+              {inspectedNode.truncated ? (
+                <span className="mm-inspector-chip warn">卡片已截断</span>
+              ) : inspectedNode.hasFullText ? (
+                <span className="mm-inspector-chip">已展开</span>
+              ) : null}
+            </div>
+            <div className="mm-inspector-actions">
+              <button
+                type="button"
+                className="mm-inspector-btn primary"
+                title="复制节点正文与备注"
+                onClick={() => void handleCopyFullText(inspectedCopyText)}
+              >
+                复制全文
+              </button>
+              <button
+                type="button"
+                className="mm-inspector-btn"
+                disabled={fullText}
+                title={
+                  fullText
+                    ? '已开启全局「完整文本」；关闭「完整文本」后可单独展开或收起此节点'
+                    : inspectedNode.hasFullText
+                      ? '在画布上收起此节点（恢复总览截断）'
+                      : '在画布上单独展开此节点全文'
+                }
+                onClick={() => onToggleExpandedText(inspectedNode.id)}
+              >
+                {inspectedNode.hasFullText ? '收起此节点' : '展开此节点'}
+              </button>
+              <button
+                type="button"
+                className="mm-inspector-btn"
+                disabled={inspectedNode.node.kind === 'raw'}
+                title={
+                  inspectedNode.node.kind === 'raw'
+                    ? '内容块不支持原地编辑'
+                    : '原地编辑此节点（Enter 保存，Shift+Enter 换行）'
+                }
+                onClick={() => {
+                  setEditDraft(inspectedNode.node.text);
+                  setEditingId(inspectedNode.id);
+                }}
+              >
+                编辑
+              </button>
+              <button
+                type="button"
+                className="mm-inspector-btn"
+                title="关闭全文阅读卡片（Esc 也可关闭）"
+                onClick={() => {
+                  setDismissedInspectorId(inspectedNode.id);
+                  wrapRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+          <div className="mm-inspector-body" tabIndex={0}>
+            <div
+              className={`mm-inspector-text${inspectedNode.node.kind === 'raw' ? ' is-raw' : ''}`}
+            >
+              {inspectedMainText || '（空节点）'}
+            </div>
+            {inspectedNode.node.note && (
+              <div className="mm-inspector-note">
+                <div className="mm-inspector-note-label">备注</div>
+                <div className="mm-inspector-note-text">{inspectedNode.node.note}</div>
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
 
       {/* Node context menu */}
       {contextMenu && (

@@ -106,7 +106,6 @@ export function EditorView() {
   const theme = useAppStore((state) => state.theme);
   const viewMode = useAppStore((state) => state.viewMode);
   const splitLayout = useAppStore((state) => state.splitLayout);
-  const setSplitLayout = useAppStore((state) => state.setSplitLayout);
   const setTabContent = useAppStore((state) => state.setTabContent);
   const setHeadings = useAppStore((state) => state.setHeadings);
   const pendingAnchor = useAppStore((state) => state.pendingAnchor);
@@ -301,33 +300,6 @@ export function EditorView() {
 
   return (
     <div className="editor-view-container">
-      {viewMode === 'split' && (
-        <div className="split-layout-bar">
-          <div className="split-layout-switch" role="group" aria-label="分屏排布方式">
-            <button
-              type="button"
-              className={splitLayout === 'parallel' ? 'active' : ''}
-              onClick={() => setSplitLayout('parallel')}
-              title="中英对照翻译式：每段源码与渲染结果左右逐行精确对齐"
-            >
-              段落对照
-            </button>
-            <button
-              type="button"
-              className={splitLayout === 'continuous' ? 'active' : ''}
-              onClick={() => setSplitLayout('continuous')}
-              title="传统连续分屏：左侧完整 CodeMirror 编辑器，右侧连续预览"
-            >
-              连续源码
-            </button>
-          </div>
-          <span className="split-layout-caption">
-            {splitLayout === 'parallel'
-              ? '段落对照模式 · 左侧编辑源码，右侧同排实时渲染对齐'
-              : '连续源码模式 · 支持 Ctrl+F/H 全文查找替换与双向锚点滚动'}
-          </span>
-        </div>
-      )}
       {isParallelSplit ? (
         <ParallelSplitView />
       ) : (

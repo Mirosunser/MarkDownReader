@@ -1,4 +1,5 @@
 import { BRANCH_COLORS, computeMindMapLayout, edgeBezierPath, formatNodeDisplayText } from './layout';
+import type { MindMapLayoutOptions } from './layout';
 import type { MindMapDirection, OutlineNode } from './types';
 import type { Theme } from '../types';
 
@@ -65,8 +66,9 @@ export function buildMindMapSvg(
   direction: MindMapDirection,
   showRaw: boolean,
   theme: Theme,
+  options?: MindMapLayoutOptions,
 ): { svg: string; width: number; height: number } {
-  const layout = computeMindMapLayout(root, collapsedIds, direction, showRaw);
+  const layout = computeMindMapLayout(root, collapsedIds, direction, showRaw, options);
   const p = getPalette(theme);
   const font = "Segoe UI, Microsoft YaHei UI, Microsoft YaHei, PingFang SC, system-ui, sans-serif";
 
@@ -261,8 +263,9 @@ export function exportNodeToStandaloneHtml(
   direction: MindMapDirection,
   showRaw: boolean,
   theme: Theme,
+  options?: MindMapLayoutOptions,
 ): string {
-  const { svg } = buildMindMapSvg(root, collapsedIds, direction, showRaw, theme);
+  const { svg } = buildMindMapSvg(root, collapsedIds, direction, showRaw, theme, options);
   const p = getPalette(theme);
 
   const renderList = (node: OutlineNode): string => {

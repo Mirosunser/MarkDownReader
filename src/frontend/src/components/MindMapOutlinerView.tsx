@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlignLeft,
   ChevronRight,
   Columns2,
   Download,
@@ -60,6 +61,7 @@ import '../styles/mindmap.css';
 
 const SUB_LAYOUT_KEY = 'mdr:mindmap-sublayout';
 const DIRECTION_KEY = 'mdr:mindmap-direction';
+const FULL_TEXT_KEY = 'mdr:mindmap-fulltext';
 const MAX_HISTORY = 100;
 type FocusSource = 'outliner' | 'canvas';
 type TextUndoState = {
@@ -73,6 +75,17 @@ function loadStored<T extends string>(key: string, allowed: readonly T[], fallba
   try {
     const val = window.localStorage.getItem(key) as T | null;
     if (val && allowed.includes(val)) return val;
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+function loadStoredBool(key: string, fallback: boolean): boolean {
+  try {
+    const val = window.localStorage.getItem(key);
+    if (val === '1' || val === 'true') return true;
+    if (val === '0' || val === 'false') return false;
   } catch {
     // ignore storage errors
   }
@@ -108,6 +121,10 @@ export default function MindMapOutlinerView() {
     loadStored(DIRECTION_KEY, ['right', 'balanced'] as const, 'balanced'),
   );
   const [showRaw, setShowRaw] = useState(false);
+  const [fullText, setFullText] = useState<boolean>(() =>
+    loadStoredBool(FULL_TEXT_KEY, false),
+  );
+  const [expandedTextIds, setExpandedTextIds] = useState<Set<string>>(() => new Set());
   const [outlinerWidth, setOutlinerWidth] = useState(410);
   const [resizing, setResizing] = useState(false);
   const [fitNonce, setFitNonce] = useState(0);
@@ -162,6 +179,7 @@ export default function MindMapOutlinerView() {
       setRedoStack([]);
       setActiveNodeId('root');
       setZoomNodeId('root');
+      setExpandedTextIds(new Set());
       // Auto-collapse deeper branches on medium/large docs so the mind map opens as a clean overview
       const totalCollapsible = collectAllCollapsibleIds(parsed.root, false).size;
       const visibleBefore = flattenVisibleNodes(parsed.root, new Set(), false).length;
@@ -209,6 +227,14 @@ export default function MindMapOutlinerView() {
       // ignore
     }
   }, [direction]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(FULL_TEXT_KEY, fullText ? 'true' : 'false');
+    } catch {
+      // ignore
+    }
+  }, [fullText]);
 
   const flushPendingEmit = useCallback(() => {
     if (emitTimerRef.current !== null) {
@@ -357,6 +383,24 @@ export default function MindMapOutlinerView() {
     if (!findNode(docRef.current.root, id)) return;
     setZoomNodeId(id);
     setActiveNodeId(id);
+    setFitNonce((n) => n + 1);
+  }, []);
+
+  const onToggleExpandedText = useCallback((id: string) => {
+    setExpandedTextIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    // Card geometry changes when a single node switches between overview and
+    // full text, so ask the canvas to refit the tree.
+    setFitNonce((n) => n + 1);
+  }, []);
+
+  const onToggleFullText = useCallback(() => {
+    setFullText((prev) => !prev);
+    // Full-map refit after every node's card geometry changes.
     setFitNonce((n) => n + 1);
   }, []);
 
@@ -580,12 +624,22 @@ export default function MindMapOutlinerView() {
     // currently opened file (the Save dialog would point at README.md itself).
     const safeMarkdownName =
       format === 'md' && !exportOnlyZoomed ? `${baseName}-outline` : baseName;
+    // Exports must mirror the on-screen reading state: global full-text mode and
+    // individually expanded nodes are both baked into the generated SVG/HTML.
+    const layoutOptions = { fullText, expandedTextIds };
 
     try {
       if (format === 'pdf') {
         // Print a dedicated full-map sheet instead of the live viewport: the
         // interactive canvas can be panned/zoomed/cropped by its pane size.
-        const { svg } = buildMindMapSvg(targetRoot, collapsedIds, direction, showRaw, theme);
+        const { svg } = buildMindMapSvg(
+          targetRoot,
+          collapsedIds,
+          direction,
+          showRaw,
+          theme,
+          layoutOptions,
+        );
         setPrintSvg(svg.replace(/^<\?xml[^>]*\?>\s*/, ''));
         document.documentElement.setAttribute('data-export-mindmap', 'true');
         try {
@@ -603,7 +657,14 @@ export default function MindMapOutlinerView() {
       }
 
       if (format === 'svg') {
-        const { svg } = buildMindMapSvg(targetRoot, collapsedIds, direction, showRaw, theme);
+        const { svg } = buildMindMapSvg(
+          targetRoot,
+          collapsedIds,
+          direction,
+          showRaw,
+          theme,
+          layoutOptions,
+        );
         const resp = await invoke<{ saved?: boolean; path?: string }>('export.saveFile', {
           defaultName: `${baseName}.svg`,
           defaultDir,
@@ -616,7 +677,14 @@ export default function MindMapOutlinerView() {
       }
 
       if (format === 'png') {
-        const { svg, width, height } = buildMindMapSvg(targetRoot, collapsedIds, direction, showRaw, theme);
+        const { svg, width, height } = buildMindMapSvg(
+          targetRoot,
+          collapsedIds,
+          direction,
+          showRaw,
+          theme,
+          layoutOptions,
+        );
         const base64Content = await renderSvgToPngBase64(svg, width, height, 2);
         const resp = await invoke<{ saved?: boolean; path?: string }>('export.saveFile', {
           defaultName: `${baseName}.png`,
@@ -649,7 +717,15 @@ export default function MindMapOutlinerView() {
       else if (format === 'opml') content = exportNodeToOpml(targetRoot, baseName);
       else if (format === 'json') content = exportNodeToJson(targetRoot, baseName);
       else if (format === 'html') {
-        content = exportNodeToStandaloneHtml(targetRoot, baseName, collapsedIds, direction, showRaw, theme);
+        content = exportNodeToStandaloneHtml(
+          targetRoot,
+          baseName,
+          collapsedIds,
+          direction,
+          showRaw,
+          theme,
+          layoutOptions,
+        );
       }
 
       const resp = await invoke<{ saved?: boolean; path?: string }>('export.saveFile', {
@@ -820,6 +896,21 @@ export default function MindMapOutlinerView() {
 
           <button
             type="button"
+            className={`mm-tool-btn${fullText ? ' active' : ''}`}
+            title={
+              fullText
+                ? '已开启「完整文本」：所有节点完整展示全文（点击恢复总览截断）'
+                : '完整文本：展开所有节点全文，长文本自动撑高卡片（点击切换）'
+            }
+            aria-pressed={fullText}
+            onClick={onToggleFullText}
+          >
+            <AlignLeft size={13} />
+            完整文本
+          </button>
+
+          <button
+            type="button"
             className="mm-tool-btn"
             disabled={exporting}
             title="选择导出格式（PNG / SVG / PDF / Markdown / OPML / JSON / HTML）"
@@ -900,6 +991,9 @@ export default function MindMapOutlinerView() {
               collapsedIds={collapsedIds}
               direction={direction}
               showRaw={showRaw}
+              fullText={fullText}
+              expandedTextIds={expandedTextIds}
+              onToggleExpandedText={onToggleExpandedText}
               fitNonce={fitNonce}
               onSelectNode={setActiveNodeId}
               onToggleCollapse={onToggleCollapse}

@@ -703,17 +703,98 @@ body.outliner-dragging {
   color: rgba(255, 255, 255, 0.8);
 }
 
+/* While editing, the node card lets the auto-growing editor overflow instead of
+   clipping it at the card / content-box boundary. The editor anchors to the card
+   top and floats above sibling nodes. */
+.mm-node.editing {
+  z-index: 8;
+  align-items: flex-start;
+  overflow: visible;
+}
+
+.mm-node.editing .mm-node-content {
+  justify-content: flex-start;
+  max-height: none;
+  overflow: visible;
+}
+
 .mm-node-editor {
+  box-sizing: border-box;
   width: 100%;
-  min-width: 90px;
-  border: none;
+  min-width: 280px;
+  max-height: 200px;
+  border: 1px solid var(--accent);
   outline: none;
-  background: rgba(0, 0, 0, 0.14);
-  color: inherit;
+  background: var(--input-bg, var(--surface));
+  color: var(--text);
   font: inherit;
-  border-radius: 5px;
-  padding: 2px 5px;
+  line-height: 1.55;
+  text-align: left;
+  border-radius: 7px;
+  padding: 5px 7px;
   resize: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-shadow: 0 10px 26px -10px color-mix(in srgb, var(--accent) 48%, rgba(0, 0, 0, 0.35));
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 42%, transparent) transparent;
+}
+
+.mm-node-editor::-webkit-scrollbar {
+  width: 8px;
+}
+
+.mm-node-editor::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 42%, transparent);
+  border-radius: 999px;
+}
+
+/* Small corner badge on truncated / note-bearing nodes. It sits on the card's
+   bottom padding and protrudes 9px below the card so it never covers text or
+   the side-mounted add (+) and collapse buttons. */
+.mm-text-badge {
+  position: absolute;
+  right: 4px;
+  bottom: -9px;
+  height: 16px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  backdrop-filter: blur(var(--glass-blur, 10px));
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 4;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.2);
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.mm-text-badge.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mm-text-badge:hover,
+.mm-text-badge:focus-visible {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--pl-on-accent, #0f172a);
+  transform: translateY(-1px);
+}
+
+.mm-node.depth-0 .mm-text-badge {
+  border-color: rgba(255, 255, 255, 0.5);
 }
 
 .mm-node-add-btn {
@@ -822,6 +903,240 @@ body.outliner-dragging {
 
 .mm-zoom-badge button:hover {
   background: var(--hover-bg);
+}
+
+/* =========================== Full-text Reading Inspector =========================== */
+
+.mm-text-inspector {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: min(420px, calc(100% - 28px));
+  max-height: min(260px, calc(100% - 28px));
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(var(--glass-blur, 18px)) saturate(1.2);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(1.2);
+  box-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  color: var(--text);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+  animation: mm-inspector-in 160ms ease-out;
+}
+
+/* Narrow canvas panes: lift the card above the bottom-right zoom HUD so the
+   two never overlap. */
+.mm-canvas-wrap.narrow .mm-text-inspector {
+  bottom: 58px;
+  max-height: min(260px, calc(100% - 76px));
+}
+
+@keyframes mm-inspector-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mm-inspector-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 9px 11px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  flex-shrink: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mm-inspector-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 24px;
+  min-width: 0;
+}
+
+.mm-inspector-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.mm-inspector-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mm-inspector-chip.warn {
+  border-color: color-mix(in srgb, var(--pl-amber, #f59e0b) 52%, var(--border));
+  background: color-mix(in srgb, var(--pl-amber, #f59e0b) 14%, transparent);
+  color: color-mix(in srgb, var(--pl-amber, #f59e0b) 72%, var(--text));
+}
+
+.mm-inspector-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mm-inspector-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2, var(--surface)) 88%, transparent);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.mm-inspector-btn:hover:not(:disabled),
+.mm-inspector-btn:focus-visible {
+  background: var(--hover-bg);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mm-inspector-btn.primary {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--border));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.mm-inspector-btn.primary:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--pl-on-accent, #0f172a);
+}
+
+.mm-inspector-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.mm-inspector-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 12px 12px;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 44%, transparent) transparent;
+  overscroll-behavior: contain;
+}
+
+.mm-inspector-body:focus-visible {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 62%, transparent);
+}
+
+.mm-inspector-body::-webkit-scrollbar {
+  width: 8px;
+}
+
+.mm-inspector-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.mm-inspector-body::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 44%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.mm-inspector-body::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--accent) 60%, var(--muted));
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+
+.mm-inspector-text {
+  font-size: 12.5px;
+  line-height: 1.68;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  cursor: text;
+}
+
+.mm-inspector-text.is-raw {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--input-bg, var(--surface-2)) 78%, transparent);
+}
+
+.mm-inspector-note {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed color-mix(in srgb, var(--border) 88%, transparent);
+}
+
+.mm-inspector-note-label {
+  margin-bottom: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.mm-inspector-note-text {
+  font-size: 12px;
+  line-height: 1.62;
+  color: color-mix(in srgb, var(--text) 86%, var(--muted));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  cursor: text;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mm-text-inspector {
+    animation: none;
+  }
 }
 
 /* =========================== Menus & Modals =========================== */

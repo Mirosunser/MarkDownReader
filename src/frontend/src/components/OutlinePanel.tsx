@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   ChevronDown,
@@ -6,6 +6,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   ListTree,
+  Search,
   X,
 } from 'lucide-react';
 import { selectActiveTab, useAppStore } from '../state/useAppStore';
@@ -15,6 +16,14 @@ import { scrollToAnchorIn } from '../utils/dom';
 interface OutlineNode extends Heading {
   children: OutlineNode[];
 }
+
+type OutlineMaxLevel = 2 | 3 | 6;
+
+const LEVEL_FILTERS: Array<{ maxLevel: OutlineMaxLevel; label: string; title: string }> = [
+  { maxLevel: 6, label: '全部', title: '显示全部层级标题' },
+  { maxLevel: 2, label: 'H1-H2', title: '仅显示 H1-H2 标题' },
+  { maxLevel: 3, label: 'H1-H3', title: '仅显示 H1-H3 标题' },
+];
 
 /** Turn the flat rendered heading list into a nested TOC using heading levels. */
 function buildOutlineTree(headings: Heading[]): OutlineNode[] {
@@ -52,7 +61,12 @@ function subtreeContains(node: OutlineNode, id: string): boolean {
   return node.children.some((child) => subtreeContains(child, id));
 }
 
-export function OutlinePanel() {
+export interface OutlinePanelProps {
+  header?: ReactNode;
+  horizontal?: boolean;
+}
+
+export function OutlinePanel({ header, horizontal = false }: OutlinePanelProps) {
   const headings = useAppStore((state) => state.headings);
   const activeTab = useAppStore(selectActiveTab);
   const viewMode = useAppStore((state) => state.viewMode);
@@ -61,20 +75,49 @@ export function OutlinePanel() {
   const setOutlineOpen = useAppStore((state) => state.setOutlineOpen);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
+  const [maxLevel, setMaxLevel] = useState<OutlineMaxLevel>(6);
+  const [titleFilter, setTitleFilter] = useState('');
 
-  const tree = useMemo(() => buildOutlineTree(headings), [headings]);
+  // Level + text filtering happen before the tree is rebuilt so hidden levels
+  // never leave dangling parents behind.
+  const visibleHeadings = useMemo(() => {
+    const query = titleFilter.trim().toLowerCase();
+    return headings.filter((heading) => {
+      if (heading.level > maxLevel) return false;
+      if (query && !heading.text.toLowerCase().includes(query)) return false;
+      return true;
+    });
+  }, [headings, maxLevel, titleFilter]);
+
+  const visibleHeadingsRef = useRef(visibleHeadings);
+  visibleHeadingsRef.current = visibleHeadings;
+
+  const tree = useMemo(() => buildOutlineTree(visibleHeadings), [visibleHeadings]);
   const parentIds = useMemo(() => collectParentIds(tree), [tree]);
   const parentById = useMemo(() => {
     const map = new Map<string, string>();
     collectParents(tree, null, map);
     return map;
   }, [tree]);
+  const hasCollapsed = parentIds.some((id) => collapsedIds.has(id));
   const allCollapsed = parentIds.length > 0 && parentIds.every((id) => collapsedIds.has(id));
+  const isFiltered = maxLevel !== 6 || titleFilter.trim().length > 0;
 
-  // A fresh document starts with the whole TOC expanded.
+  // A fresh document starts with the whole TOC expanded and no text filter.
   useEffect(() => {
     setCollapsedIds(new Set());
+    setTitleFilter('');
   }, [activeTab?.id]);
+
+  // If the active heading is hidden by a level/text filter, fall back to the
+  // first visible heading so the outline always highlights something valid.
+  useEffect(() => {
+    setActiveId((previous) => {
+      if (visibleHeadings.length === 0) return null;
+      if (previous && visibleHeadings.some((heading) => heading.id === previous)) return previous;
+      return visibleHeadings[0].id;
+    });
+  }, [visibleHeadings]);
 
   // Keep the active heading visible if scrolling moves into a collapsed subtree.
   useEffect(() => {
@@ -94,8 +137,11 @@ export function OutlinePanel() {
     });
   }, [activeId, parentById]);
 
+  // Scroll spy: highlight the heading currently at the top of the reading
+  // container. It reads the latest visible list from a ref so a filter change
+  // does not re-run the spy and jump away from the first visible heading.
   useEffect(() => {
-    setActiveId(headings[0]?.id ?? null);
+    if (headings.length === 0) return;
     if (viewMode === 'source') return;
     const selector =
       viewMode === 'reader'
@@ -108,22 +154,24 @@ export function OutlinePanel() {
     let raf = 0;
     const update = () => {
       raf = 0;
+      const candidates = visibleHeadingsRef.current;
+      if (candidates.length === 0) return;
       const top = container.getBoundingClientRect().top + 130;
-      let current = headings[0]?.id ?? null;
+      let current = candidates[0]?.id ?? null;
       const maxScroll = container.scrollHeight - container.clientHeight;
       const atBottom = maxScroll > 0 && maxScroll - container.scrollTop <= 4;
       if (atBottom) {
-        for (let index = headings.length - 1; index >= 0; index -= 1) {
-          const element = document.getElementById(headings[index].id);
+        for (let index = candidates.length - 1; index >= 0; index -= 1) {
+          const element = document.getElementById(candidates[index].id);
           if (element && container.contains(element)) {
-            current = headings[index].id;
+            current = candidates[index].id;
             break;
           }
         }
         setActiveId((previous) => (previous === current ? previous : current));
         return;
       }
-      for (const heading of headings) {
+      for (const heading of candidates) {
         const element = document.getElementById(heading.id);
         if (!element || !container.contains(element)) continue;
         if (element.getBoundingClientRect().top <= top) current = heading.id;
@@ -141,7 +189,7 @@ export function OutlinePanel() {
       container.removeEventListener('scroll', onScroll);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [headings, activeTab?.id, activeTab?.content, viewMode, splitLayout]);
+  }, [headings, activeTab?.id, activeTab?.content, viewMode, splitLayout, horizontal]);
 
   function goToHeading(heading: Heading) {
     setActiveId(heading.id);
@@ -173,11 +221,12 @@ export function OutlinePanel() {
     });
   }
 
-  function toggleAllChildren() {
-    if (allCollapsed) {
-      setCollapsedIds(new Set());
-      return;
-    }
+  function expandAll() {
+    setCollapsedIds(new Set());
+  }
+
+  function collapseAll() {
+    if (parentIds.length === 0) return;
     if (activeId) {
       let topId = activeId;
       let parent = parentById.get(topId);
@@ -188,6 +237,11 @@ export function OutlinePanel() {
       setActiveId(topId);
     }
     setCollapsedIds(new Set(parentIds));
+  }
+
+  function clearFilters() {
+    setTitleFilter('');
+    setMaxLevel(6);
   }
 
   function renderNode(node: OutlineNode, depth: number): ReactNode {
@@ -236,42 +290,146 @@ export function OutlinePanel() {
   }
 
   return (
-    <aside className="outline-panel" aria-label="文档大纲">
-      <div className="outline-header">
-        <div className="outline-title">
-          <ListTree size={16} />
-          <span>大纲</span>
-          {headings.length > 0 && <span className="outline-count">{headings.length}</span>}
-        </div>
-        <div className="outline-header-actions">
-          {parentIds.length > 0 && (
+    <aside
+      className={`outline-panel wb-outline-panel${horizontal ? ' outline-horizontal' : ''}`}
+      aria-label="文档大纲"
+    >
+      {header ?? (
+        <div className="outline-header">
+          <div className="outline-title">
+            <ListTree size={16} />
+            <span>大纲</span>
+            {headings.length > 0 && <span className="outline-count">{headings.length}</span>}
+          </div>
+          <div className="outline-header-actions">
             <button
               type="button"
-              className="icon-button outline-fold-all"
-              title={allCollapsed ? '展开全部子标题' : '折叠全部子标题'}
-              aria-label={allCollapsed ? '展开全部子标题' : '折叠全部子标题'}
-              onClick={toggleAllChildren}
+              className="icon-button"
+              title="隐藏大纲"
+              aria-label="隐藏大纲"
+              onClick={() => setOutlineOpen(false)}
             >
-              {allCollapsed ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />}
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="outline-tools">
+        <div className="outline-tools-row">
+          <div
+            className="segmented outline-level-filter"
+            role="group"
+            aria-label="标题层级过滤"
+          >
+            {LEVEL_FILTERS.map((item) => (
+              <button
+                key={item.maxLevel}
+                type="button"
+                className={maxLevel === item.maxLevel ? 'active' : ''}
+                aria-pressed={maxLevel === item.maxLevel}
+                title={item.title}
+                onClick={() => setMaxLevel(item.maxLevel)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          {!horizontal && (
+            <div className="outline-actions">
+              <button
+                type="button"
+                className="btn btn-small btn-ghost outline-action"
+                title="展开全部标题"
+                aria-label="全部展开"
+                disabled={!hasCollapsed}
+                onClick={expandAll}
+              >
+                <ChevronsUpDown size={14} />
+                <span>全部展开</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-small btn-ghost outline-action"
+                title="折叠全部标题"
+                aria-label="全部折叠"
+                disabled={parentIds.length === 0 || allCollapsed}
+                onClick={collapseAll}
+              >
+                <ChevronsDownUp size={14} />
+                <span>全部折叠</span>
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="filter-box outline-filter-input">
+          <Search size={13} />
+          <input
+            type="text"
+            value={titleFilter}
+            placeholder="筛选标题…"
+            spellCheck={false}
+            aria-label="筛选标题"
+            onChange={(event) => setTitleFilter(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && titleFilter) {
+                event.stopPropagation();
+                setTitleFilter('');
+              }
+            }}
+          />
+          {titleFilter && (
+            <button
+              type="button"
+              title="清除标题筛选"
+              aria-label="清除标题筛选"
+              onClick={() => setTitleFilter('')}
+            >
+              <X size={12} />
             </button>
           )}
-          <button
-            type="button"
-            className="icon-button"
-            title="隐藏大纲"
-            aria-label="隐藏大纲"
-            onClick={() => setOutlineOpen(false)}
-          >
-            <X size={16} />
-          </button>
         </div>
       </div>
-      <div className="outline-scroll">
+
+      <div className={`outline-scroll${horizontal ? ' outline-scroll-horizontal' : ''}`}>
         {headings.length === 0 ? (
           <div className="outline-empty">
             <ListTree size={22} />
             <span>当前文档没有标题</span>
           </div>
+        ) : visibleHeadings.length === 0 ? (
+          <div className="outline-empty outline-empty-filtered">
+            {titleFilter.trim() ? <Search size={22} /> : <ListTree size={22} />}
+            <span>
+              {titleFilter.trim()
+                ? `没有匹配“${titleFilter.trim()}”的标题`
+                : '当前层级下没有标题'}
+            </span>
+            {isFiltered && (
+              <button type="button" className="btn btn-small btn-ghost" onClick={clearFilters}>
+                清除筛选
+              </button>
+            )}
+          </div>
+        ) : horizontal ? (
+          <nav className="outline-flat" aria-label="标题目录">
+            {visibleHeadings.map((heading) => {
+              const active = activeId === heading.id;
+              return (
+                <button
+                  key={heading.id}
+                  type="button"
+                  className={`outline-flat-item level-${heading.level}${active ? ' active' : ''}`}
+                  title={heading.text}
+                  aria-current={active ? 'location' : undefined}
+                  onClick={() => goToHeading(heading)}
+                >
+                  <span className="outline-flat-level">H{heading.level}</span>
+                  <span className="outline-flat-label">{heading.text}</span>
+                </button>
+              );
+            })}
+          </nav>
         ) : (
           <nav className="outline-list" aria-label="标题目录">
             {tree.map((node) => renderNode(node, 0))}

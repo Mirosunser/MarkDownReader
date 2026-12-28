@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   Copy,
+  Ellipsis,
   ExternalLink,
   FilePlus,
   FileText,
   Folder,
+  FolderMinus,
   FolderOpen,
   FolderPlus,
   LoaderCircle,
@@ -23,7 +26,7 @@ import { ConfirmDialog, PromptDialog } from './Modal';
 import { selectActiveTab, useAppStore } from '../state/useAppStore';
 import type { FileNode, SearchHit, SearchResult, SidebarTab } from '../types';
 import { copyText } from '../utils/clipboard';
-import { subscribeFileCommands } from '../utils/fileCommands';
+import { emitFileCommand, subscribeFileCommands } from '../utils/fileCommands';
 import type { FileCommand } from '../utils/fileCommands';
 import {
   basename,
@@ -174,12 +177,6 @@ function FilesPanel() {
     if (filteredTree) walk(filteredTree);
     return keys;
   }, [filteredTree, filter, expanded]);
-
-  const defaultDir = useMemo(() => {
-    if (!currentRoot) return null;
-    if (activeTab && isSubPath(currentRoot, activeTab.path)) return dirname(activeTab.path);
-    return currentRoot;
-  }, [currentRoot, activeTab]);
 
   const toggleExpanded = useCallback((path: string) => {
     setExpanded((previous) => {
@@ -394,50 +391,6 @@ function FilesPanel() {
 
   return (
     <>
-      <div className="sidebar-header">
-        <div className="root-info" title={currentRoot ?? '尚未选择根目录'}>
-          <FolderOpen size={16} />
-          <div className="root-info-text">
-            <span className="eyebrow root-info-eyebrow">WORKSPACE</span>
-            <span className="root-info-name">
-              {currentRoot ? basename(currentRoot) : '未选择根目录'}
-            </span>
-          </div>
-        </div>
-        <div className="sidebar-actions">
-          <button
-            type="button"
-            className="icon-button"
-            title="新建 Markdown 文件"
-            aria-label="新建 Markdown 文件"
-            disabled={!defaultDir}
-            onClick={() => defaultDir && startNewFile(defaultDir)}
-          >
-            <FilePlus size={17} />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            title="新建文件夹"
-            aria-label="新建文件夹"
-            disabled={!defaultDir}
-            onClick={() => defaultDir && startNewFolder(defaultDir)}
-          >
-            <FolderPlus size={17} />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            title="刷新文件树"
-            aria-label="刷新文件树"
-            disabled={!currentRoot}
-            onClick={bumpTree}
-          >
-            <RefreshCw size={15} className={loading ? 'spin' : undefined} />
-          </button>
-        </div>
-      </div>
-
       {!currentRoot ? (
         <div className="sidebar-empty">
           <div className="sidebar-empty-icon">
@@ -802,31 +755,475 @@ function SearchPanel() {
   );
 }
 
-export function Sidebar() {
-  const sidebarWidth = useAppStore((state) => state.sidebarWidth);
-  const sidebarTab = useAppStore((state) => state.sidebarTab);
+function SidebarTools({ onRequestRemoveRoot }: { onRequestRemoveRoot?: (root: string) => void }) {
+  const roots = useAppStore((state) => state.roots);
+  const currentRoot = useAppStore((state) => state.currentRoot);
+  const activeTab = useAppStore(selectActiveTab);
+  const switchRoot = useAppStore((state) => state.switchRoot);
+  const pickAndAddRoot = useAppStore((state) => state.pickAndAddRoot);
+  const removeRoot = useAppStore((state) => state.removeRoot);
   const setSidebarTab = useAppStore((state) => state.setSidebarTab);
+  const showToast = useAppStore((state) => state.showToast);
+  const [rootMenu, setRootMenu] = useState<{ x: number; y: number } | null>(null);
+  const [fileMenu, setFileMenu] = useState<{ x: number; y: number } | null>(null);
+  const rootMenuRef = useRef<HTMLDivElement>(null);
+  const fileMenuRef = useRef<HTMLDivElement>(null);
+
+  const defaultDir = useMemo(() => {
+    if (!currentRoot) return null;
+    if (activeTab && isSubPath(currentRoot, activeTab.path)) return dirname(activeTab.path);
+    return currentRoot;
+  }, [currentRoot, activeTab]);
+
+  // Measure the portalled popovers and clamp them inside the viewport.
+  useLayoutEffect(() => {
+    if (!rootMenu || !rootMenuRef.current) return;
+    const rect = rootMenuRef.current.getBoundingClientRect();
+    const margin = 8;
+    const x = Math.max(margin, Math.min(rootMenu.x, window.innerWidth - rect.width - margin));
+    const y = Math.max(margin, Math.min(rootMenu.y, window.innerHeight - rect.height - margin));
+    if (x !== rootMenu.x || y !== rootMenu.y) {
+      setRootMenu((previous) => (previous ? { x, y } : previous));
+    }
+  }, [rootMenu]);
+
+  useLayoutEffect(() => {
+    if (!fileMenu || !fileMenuRef.current) return;
+    const rect = fileMenuRef.current.getBoundingClientRect();
+    const margin = 8;
+    const x = Math.max(margin, Math.min(fileMenu.x, window.innerWidth - rect.width - margin));
+    const y = Math.max(margin, Math.min(fileMenu.y, window.innerHeight - rect.height - margin));
+    if (x !== fileMenu.x || y !== fileMenu.y) {
+      setFileMenu((previous) => (previous ? { x, y } : previous));
+    }
+  }, [fileMenu]);
+
+  useEffect(() => {
+    if (!rootMenu) return;
+    const close = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (target && (target.closest('.root-switcher-menu') || target.closest('.root-switcher'))) {
+        return;
+      }
+      setRootMenu(null);
+    };
+    const closeOnKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setRootMenu(null);
+    };
+    const closeOnScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('.root-switcher-menu')) return;
+      setRootMenu(null);
+    };
+    const closeSimple = () => setRootMenu(null);
+    window.addEventListener('mousedown', close, true);
+    window.addEventListener('keydown', closeOnKey, true);
+    window.addEventListener('resize', closeSimple);
+    window.addEventListener('blur', closeSimple);
+    window.addEventListener('scroll', closeOnScroll, true);
+    return () => {
+      window.removeEventListener('mousedown', close, true);
+      window.removeEventListener('keydown', closeOnKey, true);
+      window.removeEventListener('resize', closeSimple);
+      window.removeEventListener('blur', closeSimple);
+      window.removeEventListener('scroll', closeOnScroll, true);
+    };
+  }, [rootMenu]);
+
+  useEffect(() => {
+    if (!fileMenu) return;
+    const close = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (
+        target &&
+        (target.closest('.topbar-file-menu') || target.closest('.topbar-file-menu-button'))
+      ) {
+        return;
+      }
+      setFileMenu(null);
+    };
+    const closeOnKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setFileMenu(null);
+    };
+    const closeOnScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('.topbar-file-menu')) return;
+      setFileMenu(null);
+    };
+    const closeSimple = () => setFileMenu(null);
+    window.addEventListener('mousedown', close, true);
+    window.addEventListener('keydown', closeOnKey, true);
+    window.addEventListener('resize', closeSimple);
+    window.addEventListener('blur', closeSimple);
+    window.addEventListener('scroll', closeOnScroll, true);
+    return () => {
+      window.removeEventListener('mousedown', close, true);
+      window.removeEventListener('keydown', closeOnKey, true);
+      window.removeEventListener('resize', closeSimple);
+      window.removeEventListener('blur', closeSimple);
+      window.removeEventListener('scroll', closeOnScroll, true);
+    };
+  }, [fileMenu]);
+
+  function openRootMenu(event: React.MouseEvent<HTMLButtonElement>) {
+    if (rootMenu) {
+      setRootMenu(null);
+      return;
+    }
+    setFileMenu(null);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const width = 348;
+    const margin = 8;
+    const estimatedHeight = Math.min(
+      window.innerHeight - margin * 2,
+      110 + Math.max(roots.length, 1) * 56,
+    );
+    const x = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
+    let y = rect.bottom + 6;
+    if (y + estimatedHeight > window.innerHeight - margin) {
+      y = Math.max(margin, rect.top - estimatedHeight - 6);
+    }
+    setRootMenu({ x, y });
+  }
+
+  function openFileMenu(event: React.MouseEvent<HTMLButtonElement>) {
+    if (fileMenu) {
+      setFileMenu(null);
+      return;
+    }
+    setRootMenu(null);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const width = 236;
+    const margin = 8;
+    const estimatedHeight = Math.min(window.innerHeight - margin * 2, 300);
+    const x = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
+    let y = rect.bottom + 6;
+    if (y + estimatedHeight > window.innerHeight - margin) {
+      y = Math.max(margin, rect.top - estimatedHeight - 6);
+    }
+    setFileMenu({ x, y });
+  }
+
+  function openFilesSidebarForCommand() {
+    setSidebarTab('files');
+  }
+
+  async function copyActivePath(absolute: boolean) {
+    if (!activeTab) {
+      showToast('没有打开的文件', 'info');
+      return;
+    }
+    const text = absolute
+      ? activeTab.path
+      : relativePath(currentRoot ?? activeTab.rootPath, activeTab.path) || activeTab.name;
+    const ok = await copyText(text);
+    showToast(ok ? `已复制${absolute ? '绝对' : '相对'}路径` : '复制失败', ok ? 'success' : 'error');
+  }
+
+  async function revealActive() {
+    if (!activeTab) return;
+    try {
+      await invoke('fs.revealInExplorer', { path: activeTab.path });
+    } catch (error) {
+      showToast(`无法在资源管理器中显示：${errorMessage(error)}`, 'error');
+    }
+  }
 
   return (
-    <aside
-      className="sidebar"
-      style={{ width: `${sidebarWidth}px`, flex: `0 0 ${sidebarWidth}px` }}
-    >
-      <div className="sidebar-tabs" role="tablist" aria-label="侧栏视图">
-        <SidebarTabButton
-          active={sidebarTab === 'files'}
-          label="文件树"
-          tab="files"
-          icon={<FolderOpen size={15} />}
-          onSelect={setSidebarTab}
-        />
-        <SidebarTabButton
-          active={sidebarTab === 'search'}
-          label="全文搜索"
-          tab="search"
-          icon={<Search size={15} />}
-          onSelect={setSidebarTab}
-        />
+    <>
+      <div className="wb-sidebar-tools">
+        <button
+          type="button"
+          className={`root-switcher wb-root-switcher${rootMenu ? ' open' : ''}`}
+          onClick={openRootMenu}
+          title={currentRoot ?? '选择根目录'}
+          aria-label="切换根目录"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(rootMenu)}
+        >
+          <FolderOpen size={15} />
+          <span className="root-switcher-text">
+            <span className="eyebrow root-switcher-eyebrow">ROOT</span>
+            <span className="root-switcher-name">
+              {currentRoot ? basename(currentRoot) : '选择根目录'}
+            </span>
+          </span>
+          <ChevronDown size={13} className="root-chevron" />
+        </button>
+        <button
+          type="button"
+          className={`icon-button topbar-file-menu-button wb-sidebar-more${
+            fileMenu ? ' active' : ''
+          }`}
+          onClick={openFileMenu}
+          title="文件操作：新建 / 重命名 / 复制路径 / 移入回收站"
+          aria-label="文件操作"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(fileMenu)}
+        >
+          <Ellipsis size={18} />
+        </button>
+      </div>
+
+      {rootMenu && createPortal(
+        <div
+          ref={rootMenuRef}
+          className="root-switcher-menu"
+          role="menu"
+          aria-label="切换根目录"
+          style={{ left: rootMenu.x, top: rootMenu.y }}
+        >
+          <div className="root-menu-heading">
+            <span className="eyebrow">WORKSPACE ROOTS</span>
+            <span className="root-menu-count">{roots.length}</span>
+          </div>
+          <div className="root-menu-list">
+            {roots.map((root) => {
+              const current = root === currentRoot;
+              const name = basename(root);
+              return (
+                <div key={root} className={`root-menu-row${current ? ' selected' : ''}`}>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={current}
+                    className="root-menu-item"
+                    title={root}
+                    onClick={() => {
+                      setRootMenu(null);
+                      if (!current) void switchRoot(root);
+                    }}
+                  >
+                    <span className="root-menu-check">
+                      {current ? <Check size={14} /> : <Folder size={14} />}
+                    </span>
+                    <span className="root-menu-text">
+                      <span className="root-menu-name">{name}</span>
+                      <span className="root-menu-path">{root}</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="root-menu-remove"
+                    title={`移除根目录 ${name}`}
+                    aria-label={`移除根目录 ${name}`}
+                    onClick={() => {
+                      setRootMenu(null);
+                      if (onRequestRemoveRoot) onRequestRemoveRoot(root);
+                      else void removeRoot(root);
+                    }}
+                  >
+                    <FolderMinus size={15} />
+                  </button>
+                </div>
+              );
+            })}
+            {roots.length === 0 && <div className="root-menu-empty">尚未添加根目录</div>}
+          </div>
+          <div className="root-menu-separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="root-menu-add"
+            onClick={() => {
+              setRootMenu(null);
+              void pickAndAddRoot();
+            }}
+          >
+            <FolderPlus size={15} />
+            <span>添加根目录…</span>
+          </button>
+        </div>,
+        document.body,
+      )}
+
+      {fileMenu && createPortal(
+        <div
+          ref={fileMenuRef}
+          className="context-menu topbar-file-menu"
+          role="menu"
+          style={{ left: fileMenu.x, top: fileMenu.y }}
+          aria-label="文件操作"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!defaultDir}
+            onClick={() => {
+              if (!defaultDir) return;
+              setFileMenu(null);
+              openFilesSidebarForCommand();
+              emitFileCommand({ command: 'new-file', dirPath: defaultDir });
+            }}
+          >
+            <FilePlus size={15} /> 新建 Markdown 文件
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!defaultDir}
+            onClick={() => {
+              if (!defaultDir) return;
+              setFileMenu(null);
+              openFilesSidebarForCommand();
+              emitFileCommand({ command: 'new-folder', dirPath: defaultDir });
+            }}
+          >
+            <FolderPlus size={15} /> 新建文件夹
+          </button>
+          <div className="context-menu-separator" />
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!activeTab}
+            onClick={() => {
+              if (!activeTab) return;
+              setFileMenu(null);
+              openFilesSidebarForCommand();
+              emitFileCommand({ command: 'rename', path: activeTab.path });
+            }}
+          >
+            <Pencil size={15} /> 重命名当前文件
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!activeTab}
+            onClick={() => {
+              setFileMenu(null);
+              void copyActivePath(true);
+            }}
+          >
+            <Copy size={15} /> 复制绝对路径
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!activeTab}
+            onClick={() => {
+              setFileMenu(null);
+              void copyActivePath(false);
+            }}
+          >
+            <Copy size={15} /> 复制相对路径
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!activeTab}
+            onClick={() => {
+              setFileMenu(null);
+              void revealActive();
+            }}
+          >
+            <ExternalLink size={15} /> 在资源管理器中显示
+          </button>
+          <div className="context-menu-separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="danger"
+            disabled={!activeTab}
+            onClick={() => {
+              if (!activeTab) return;
+              setFileMenu(null);
+              openFilesSidebarForCommand();
+              emitFileCommand({ command: 'delete', path: activeTab.path });
+            }}
+          >
+            <Trash size={15} /> 移入回收站
+          </button>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+export interface SidebarProps {
+  header?: ReactNode;
+  floating?: boolean;
+  onRequestRemoveRoot?: (root: string) => void;
+}
+
+export function Sidebar({ header, floating, onRequestRemoveRoot }: SidebarProps) {
+  const sidebarTab = useAppStore((state) => state.sidebarTab);
+  const setSidebarTab = useAppStore((state) => state.setSidebarTab);
+  const currentRoot = useAppStore((state) => state.currentRoot);
+  const activeTab = useAppStore(selectActiveTab);
+  const bumpTree = useAppStore((state) => state.bumpTree);
+
+  const defaultDir = useMemo(() => {
+    if (!currentRoot) return null;
+    if (activeTab && isSubPath(currentRoot, activeTab.path)) return dirname(activeTab.path);
+    return currentRoot;
+  }, [currentRoot, activeTab]);
+
+  function requestNewFile() {
+    if (!defaultDir) return;
+    setSidebarTab('files');
+    emitFileCommand({ command: 'new-file', dirPath: defaultDir });
+  }
+
+  function requestNewFolder() {
+    if (!defaultDir) return;
+    setSidebarTab('files');
+    emitFileCommand({ command: 'new-folder', dirPath: defaultDir });
+  }
+
+  return (
+    <aside className={`sidebar wb-sidebar${floating ? ' wb-panel-floating-content' : ''}`}>
+      {header}
+      <SidebarTools onRequestRemoveRoot={onRequestRemoveRoot} />
+      <div className="wb-sidebar-tabs-row">
+        <div className="sidebar-tabs" role="tablist" aria-label="侧栏视图">
+          <SidebarTabButton
+            active={sidebarTab === 'files'}
+            label="文件树"
+            tab="files"
+            icon={<FolderOpen size={15} />}
+            onSelect={setSidebarTab}
+          />
+          <SidebarTabButton
+            active={sidebarTab === 'search'}
+            label="全文搜索"
+            tab="search"
+            icon={<Search size={15} />}
+            onSelect={setSidebarTab}
+          />
+        </div>
+        <div className="sidebar-actions wb-sidebar-quick-actions">
+          <button
+            type="button"
+            className="icon-button"
+            title="新建 Markdown 文件"
+            aria-label="新建 Markdown 文件"
+            disabled={!defaultDir}
+            onClick={requestNewFile}
+          >
+            <FilePlus size={16} />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            title="新建文件夹"
+            aria-label="新建文件夹"
+            disabled={!defaultDir}
+            onClick={requestNewFolder}
+          >
+            <FolderPlus size={16} />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            title="刷新文件树"
+            aria-label="刷新文件树"
+            disabled={!currentRoot}
+            onClick={bumpTree}
+          >
+            <RefreshCw size={15} />
+          </button>
+        </div>
       </div>
       <div className="sidebar-body">{sidebarTab === 'files' ? <FilesPanel /> : <SearchPanel />}</div>
     </aside>

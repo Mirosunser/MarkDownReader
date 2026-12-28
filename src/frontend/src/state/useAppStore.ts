@@ -34,6 +34,15 @@ import {
 } from '../data/appearance';
 import { countLineChanges } from '../utils/diff';
 import {
+  defaultWorkbenchLayout,
+  hasPanel,
+  insertRelative,
+  normalizeWorkbenchLayout,
+  presetWorkbenchLayout,
+  removeLeaf,
+} from '../layout/workbenchLayout';
+import type { LayoutPresetId, WorkbenchLayoutState } from '../layout/workbenchLayout';
+import {
   basename,
   dirname,
   isSubPath,
@@ -96,6 +105,7 @@ export interface AppStore {
   sidebarWidth: number;
   sidebarOpen: boolean;
   outlineOpen: boolean;
+  workbenchLayout: WorkbenchLayoutState;
   fontSize: number;
   onlyMarkdown: boolean;
   scrollByFile: Record<string, number>;
@@ -150,6 +160,9 @@ export interface AppStore {
   setSidebarWidth: (width: number) => void;
   toggleOutline: () => void;
   setOutlineOpen: (open: boolean) => void;
+  setWorkbenchLayout: (layout: WorkbenchLayoutState) => void;
+  applyLayoutPreset: (preset: LayoutPresetId) => void;
+  resetWorkbenchLayout: () => void;
   setHeadings: (headings: Heading[]) => void;
   setPendingAnchorFromLink: (tabId: string, anchor: string) => void;
   clearPendingAnchor: (nonce: number) => void;
@@ -294,10 +307,15 @@ function buildPersisted(state: AppStore): PersistedStateV1 {
     sidebarWidth: state.sidebarWidth,
     sidebarOpen: state.sidebarOpen,
     outlineOpen: state.outlineOpen,
+    workbenchLayout: state.workbenchLayout,
     fontSize: state.fontSize,
     onlyMarkdown: state.onlyMarkdown,
     scrollByFile: state.scrollByFile,
   };
+}
+
+function panelVisibleInLayout(layout: WorkbenchLayoutState, panel: 'files' | 'outline'): boolean {
+  return hasPanel(layout.tree, panel) || Boolean(layout.floating[panel]);
 }
 
 async function reloadExternalTab(tabId: string): Promise<void> {
@@ -414,6 +432,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
   sidebarOpen: true,
   outlineOpen: true,
+  workbenchLayout: defaultWorkbenchLayout(),
   fontSize: DEFAULT_FONT_SIZE,
   onlyMarkdown: true,
   scrollByFile: {},
@@ -539,6 +558,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       }
 
       applyAppearanceDom(appearance, theme, acrylicEnabled);
+      const workbenchLayout = normalizeWorkbenchLayout(raw.workbenchLayout);
       set({
         roots,
         currentRoot,
@@ -552,8 +572,9 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         systemTheme,
         viewMode,
         sidebarWidth,
-        sidebarOpen: typeof raw.sidebarOpen === 'boolean' ? raw.sidebarOpen : true,
-        outlineOpen: typeof raw.outlineOpen === 'boolean' ? raw.outlineOpen : true,
+        workbenchLayout,
+        sidebarOpen: panelVisibleInLayout(workbenchLayout, 'files'),
+        outlineOpen: panelVisibleInLayout(workbenchLayout, 'outline'),
         fontSize,
         onlyMarkdown: typeof raw.onlyMarkdown === 'boolean' ? raw.onlyMarkdown : true,
         scrollByFile,
@@ -1185,11 +1206,29 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   },
 
   toggleSidebar() {
-    set((state) => ({ sidebarOpen: !state.sidebarOpen }));
+    get().setSidebarOpen(!get().sidebarOpen);
   },
 
   setSidebarOpen(open) {
-    set({ sidebarOpen: open });
+    const state = get();
+    const layout = state.workbenchLayout;
+    if (open) {
+      if (panelVisibleInLayout(layout, 'files')) {
+        if (!state.sidebarOpen) set({ sidebarOpen: true });
+        return;
+      }
+      const tree = insertRelative(layout.tree, 'main', 'files', 'left');
+      get().setWorkbenchLayout({ tree, floating: { ...layout.floating } });
+      return;
+    }
+    if (!panelVisibleInLayout(layout, 'files')) {
+      if (state.sidebarOpen) set({ sidebarOpen: false });
+      return;
+    }
+    const tree = removeLeaf(layout.tree, 'files') ?? layout.tree;
+    const floating = { ...layout.floating };
+    delete floating.files;
+    get().setWorkbenchLayout({ tree, floating });
   },
 
   setSidebarWidth(width) {
@@ -1197,11 +1236,46 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   },
 
   toggleOutline() {
-    set((state) => ({ outlineOpen: !state.outlineOpen }));
+    get().setOutlineOpen(!get().outlineOpen);
   },
 
   setOutlineOpen(open) {
-    set({ outlineOpen: open });
+    const state = get();
+    const layout = state.workbenchLayout;
+    if (open) {
+      if (panelVisibleInLayout(layout, 'outline')) {
+        if (!state.outlineOpen) set({ outlineOpen: true });
+        return;
+      }
+      const tree = insertRelative(layout.tree, 'main', 'outline', 'right');
+      get().setWorkbenchLayout({ tree, floating: { ...layout.floating } });
+      return;
+    }
+    if (!panelVisibleInLayout(layout, 'outline')) {
+      if (state.outlineOpen) set({ outlineOpen: false });
+      return;
+    }
+    const tree = removeLeaf(layout.tree, 'outline') ?? layout.tree;
+    const floating = { ...layout.floating };
+    delete floating.outline;
+    get().setWorkbenchLayout({ tree, floating });
+  },
+
+  setWorkbenchLayout(layout) {
+    const normalized = normalizeWorkbenchLayout(layout);
+    set({
+      workbenchLayout: normalized,
+      sidebarOpen: panelVisibleInLayout(normalized, 'files'),
+      outlineOpen: panelVisibleInLayout(normalized, 'outline'),
+    });
+  },
+
+  applyLayoutPreset(preset) {
+    get().setWorkbenchLayout(presetWorkbenchLayout(preset));
+  },
+
+  resetWorkbenchLayout() {
+    get().setWorkbenchLayout(presetWorkbenchLayout('classic'));
   },
 
   setHeadings(headings) {
@@ -1254,8 +1328,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   },
 
   requestSearchFocus() {
+    get().setSidebarOpen(true);
     set((state) => ({
-      sidebarOpen: true,
       sidebarTab: 'search',
       searchFocusNonce: state.searchFocusNonce + 1,
     }));

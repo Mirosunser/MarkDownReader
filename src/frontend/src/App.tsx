@@ -1,32 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import type { MouseEvent as ReactMouseEvent } from 'react';
-import { BookOpen, GitFork, LoaderCircle, X } from 'lucide-react';
+import { BookOpen, LoaderCircle, X } from 'lucide-react';
 import { invoke } from './bridge/host';
-import { TopBar } from './components/TopBar';
-import { Sidebar } from './components/Sidebar';
-import { ReaderView } from './components/ReaderView';
-import { EditorView } from './components/EditorView';
-import { DiffView } from './components/DiffView';
-import { OutlinePanel } from './components/OutlinePanel';
-import { UpdateBanner } from './components/UpdateBanner';
-import { StatusBar } from './components/StatusBar';
 import { QuickOpenModal } from './components/QuickOpenModal';
 import { ConfirmDialog } from './components/Modal';
 import { BackgroundLayer } from './components/BackgroundLayer';
 import { SettingsView } from './components/SettingsView';
 import { WindowTitleBar } from './components/WindowTitleBar';
+import { WorkbenchLayout } from './components/WorkbenchLayout';
 
-const MindMapOutlinerView = lazy(() => import('./components/MindMapOutlinerView'));
 const NewMindMapModalLazy = lazy(() =>
   import('./components/NewMindMapModal').then((m) => ({ default: m.NewMindMapModal })),
 );
-import {
-  flushPersistedState,
-  isTabDirty,
-  selectActiveTab,
-  tabsForRoot,
-  useAppStore,
-} from './state/useAppStore';
+import { flushPersistedState, isTabDirty, selectActiveTab, tabsForRoot, useAppStore } from './state/useAppStore';
 import type { Tab } from './types';
 import { basename, dirname } from './utils/path';
 
@@ -62,15 +47,10 @@ function App() {
   const initialized = useAppStore((state) => state.initialized);
   const initError = useAppStore((state) => state.initError);
   const activeTab = useAppStore(selectActiveTab);
-  const viewMode = useAppStore((state) => state.viewMode);
-  const diffOpen = useAppStore((state) => state.diffOpen);
-  const outlineOpen = useAppStore((state) => state.outlineOpen);
-  const sidebarOpen = useAppStore((state) => state.sidebarOpen);
   const exporting = useAppStore((state) => state.exporting);
   const settingsOpen = useAppStore((state) => state.settingsOpen);
   const toasts = useAppStore((state) => state.toasts);
   const dismissToast = useAppStore((state) => state.dismissToast);
-  const hasRoot = useAppStore((state) => state.roots.length > 0);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [newMindMapOpen, setNewMindMapOpen] = useState(false);
   const closingRef = useRef(false);
@@ -367,23 +347,6 @@ function App() {
     };
   }, []);
 
-  const startResize = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = useAppStore.getState().sidebarWidth;
-    document.body.classList.add('resizing-sidebar');
-    const onMove = (moveEvent: MouseEvent) => {
-      useAppStore.getState().setSidebarWidth(startWidth + moveEvent.clientX - startX);
-    };
-    const onUp = () => {
-      document.body.classList.remove('resizing-sidebar');
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  }, []);
-
   if (!initialized) {
     return (
       <div className="boot-screen">
@@ -458,56 +421,12 @@ function App() {
     <div className="app-shell">
       <BackgroundLayer />
       <WindowTitleBar />
-      <TopBar
+      <WorkbenchLayout
         onRequestCloseTab={requestCloseTab}
         onRequestRemoveRoot={requestRemoveRoot}
         onExportPdf={() => void exportPdf()}
+        onNewMindMap={() => setNewMindMapOpen(true)}
       />
-      <div className="app-body">
-        {sidebarOpen && <Sidebar />}
-        {sidebarOpen && (
-          <div
-            className="sidebar-resizer"
-            title="拖动调整侧栏宽度"
-            onMouseDown={startResize}
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="调整侧栏宽度"
-          />
-        )}
-        <main className="main-pane">
-          <div className="main-content">
-            {!activeTab ? (
-              <WelcomeScreen
-                hasRoot={hasRoot}
-                onPickFolder={() => void useAppStore.getState().pickAndAddRoot()}
-                onQuickOpen={() => useAppStore.getState().setQuickOpenOpen(true)}
-                onNewMindMap={() => setNewMindMapOpen(true)}
-              />
-            ) : diffOpen ? (
-              <DiffView />
-            ) : viewMode === 'reader' ? (
-              <ReaderView />
-            ) : viewMode === 'mindmap' ? (
-              <Suspense
-                fallback={
-                  <div className="boot-status" style={{ padding: '48px', justifyContent: 'center' }}>
-                    <LoaderCircle size={18} className="spin" />
-                    正在载入大纲与思维导图…
-                  </div>
-                }
-              >
-                <MindMapOutlinerView />
-              </Suspense>
-            ) : (
-              <EditorView />
-            )}
-          </div>
-          {activeTab && !diffOpen && <UpdateBanner />}
-        </main>
-        {outlineOpen && activeTab && !diffOpen && viewMode !== 'mindmap' && <OutlinePanel />}
-      </div>
-      <StatusBar />
       <QuickOpenModal />
       {exporting && (
         <div className="export-overlay" role="status">
@@ -522,81 +441,6 @@ function App() {
           <NewMindMapModalLazy onClose={() => setNewMindMapOpen(false)} />
         </Suspense>
       )}
-    </div>
-  );
-}
-
-function WelcomeScreen({
-  hasRoot,
-  onPickFolder,
-  onQuickOpen,
-  onNewMindMap,
-}: {
-  hasRoot: boolean;
-  onPickFolder: () => void;
-  onQuickOpen: () => void;
-  onNewMindMap: () => void;
-}) {
-  return (
-    <div className="welcome-screen">
-      <div className="eyebrow welcome-eyebrow">MARKDOWN READER / LAB GLASS</div>
-      <div className="welcome-art">
-        <BookOpen size={36} />
-      </div>
-      <h1>{hasRoot ? '选择一篇文档开始阅读' : '开始使用 MarkDownReader'}</h1>
-      <p className="welcome-lead">
-        {hasRoot
-          ? '从左侧文件树选择文件，或按 Ctrl+P 快速打开当前根目录中的文档。'
-          : '选择或拖入一个文件夹，也可以直接拖入 Markdown 文件。'}
-      </p>
-      <div className="welcome-actions">
-        <button type="button" className="btn btn-primary" onClick={onPickFolder}>
-          选择文件夹
-        </button>
-        {hasRoot && (
-          <>
-            <button type="button" className="btn btn-ghost" onClick={onNewMindMap}>
-              <GitFork size={15} style={{ marginRight: '6px' }} />
-              新建思维导图
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={onQuickOpen}>
-              快速打开 (Ctrl+P)
-            </button>
-          </>
-        )}
-      </div>
-      <div className="welcome-tips">
-        <div>
-          <span className="welcome-tip-keys">
-            <kbd>Ctrl</kbd>
-            <kbd>P</kbd>
-          </span>
-          <span>快速打开文件</span>
-        </div>
-        <div>
-          <span className="welcome-tip-keys">
-            <kbd>Ctrl</kbd>
-            <kbd>E</kbd>
-          </span>
-          <span>阅读 / 分屏 / 源码 / 导图</span>
-        </div>
-        <div>
-          <span className="welcome-tip-keys">
-            <kbd>Ctrl</kbd>
-            <kbd>Shift</kbd>
-            <kbd>F</kbd>
-          </span>
-          <span>全文搜索</span>
-        </div>
-        <div>
-          <span className="welcome-tip-keys">
-            <kbd>Ctrl</kbd>
-            <kbd>Shift</kbd>
-            <kbd>E</kbd>
-          </span>
-          <span>导出 PDF</span>
-        </div>
-      </div>
     </div>
   );
 }

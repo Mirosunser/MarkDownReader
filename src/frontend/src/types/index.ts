@@ -1,3 +1,5 @@
+import type { WorkbenchLayoutState } from '../layout/workbenchLayout';
+
 export type Theme = 'light' | 'dark' | 'sepia';
 export type StylePreset = 'aqua' | 'lab';
 export type ThemeMode = Theme | 'system';
@@ -247,4 +249,6 @@ export interface PersistedStateV1 {
   fontSize: number;
   onlyMarkdown: boolean;
   scrollByFile: Record<string, number>;
+  /** Modular free-layout tree + floating rects (scheme C). Older state files omit it. */
+  workbenchLayout?: WorkbenchLayoutState;
 }
