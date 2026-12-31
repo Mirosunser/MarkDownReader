@@ -55,6 +55,12 @@ public sealed class WorkspacePolicy
         {
             _roots.Clear();
             _roots.AddRange(normalized);
+            // Drop the active-file grant once its path is no longer inside any remaining root.
+            if (_activeFile != null && !_roots.Exists(root => FsUtil.IsSameOrInside(root, _activeFile)))
+            {
+                _activeFile = null;
+                _activeDir = null;
+            }
         }
     }
 

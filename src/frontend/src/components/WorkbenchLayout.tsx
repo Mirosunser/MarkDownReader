@@ -27,7 +27,9 @@ type DropInfo = {
 
 interface WorkbenchLayoutProps {
   onRequestCloseTab: (tab: Tab) => void;
+  onRequestCloseTabs: (tabs: Tab[], actionLabel?: string) => void;
   onRequestRemoveRoot: (root: string) => void;
+  onRequestRemoveAllRoots: () => void;
   onExportPdf: () => void;
   onNewMindMap: () => void;
 }
@@ -46,7 +48,9 @@ function defaultFloatingRect(panel: 'files' | 'outline', bounds: { w: number; h:
 
 export function WorkbenchLayout({
   onRequestCloseTab,
+  onRequestCloseTabs,
   onRequestRemoveRoot,
+  onRequestRemoveAllRoots,
   onExportPdf,
   onNewMindMap,
 }: WorkbenchLayoutProps) {
@@ -407,6 +411,7 @@ export function WorkbenchLayout({
         <div key="main" className="wb-panel wb-panel-main" data-wb-panel="main">
           <MainReadingPane
             onRequestCloseTab={onRequestCloseTab}
+            onRequestCloseTabs={onRequestCloseTabs}
             onRequestRemoveRoot={onRequestRemoveRoot}
             onExportPdf={onExportPdf}
             onNewMindMap={onNewMindMap}
@@ -421,6 +426,7 @@ export function WorkbenchLayout({
           <Sidebar
             header={renderDockHeader('files')}
             onRequestRemoveRoot={onRequestRemoveRoot}
+            onRequestRemoveAllRoots={onRequestRemoveAllRoots}
           />
         </div>
       );
@@ -489,6 +495,7 @@ export function WorkbenchLayout({
                 header={renderFloatingHeader('files')}
                 floating
                 onRequestRemoveRoot={onRequestRemoveRoot}
+                onRequestRemoveAllRoots={onRequestRemoveAllRoots}
               />
             ) : (
               <OutlinePanel

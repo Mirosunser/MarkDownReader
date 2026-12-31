@@ -12,6 +12,8 @@ export type ViewMode = 'reader' | 'split' | 'source' | 'mindmap';
 export type Encoding = 'utf8' | 'utf8-bom' | 'gbk';
 export type Eol = 'LF' | 'CRLF';
 export type SidebarTab = 'files' | 'search';
+export type FileSortBy = 'name' | 'mtime' | 'type';
+export type FileSortOrder = 'asc' | 'desc';
 
 export interface FileNode {
   name: string;
@@ -44,6 +46,7 @@ export interface WriteFileResult {
 export interface SearchHit {
   path: string;
   relativePath: string;
+  rootPath?: string;
   line: number;
   column: number;
   lineText: string;
@@ -248,6 +251,8 @@ export interface PersistedStateV1 {
   outlineOpen: boolean;
   fontSize: number;
   onlyMarkdown: boolean;
+  fileSortBy?: FileSortBy;
+  fileSortOrder?: FileSortOrder;
   scrollByFile: Record<string, number>;
   /** Modular free-layout tree + floating rects (scheme C). Older state files omit it. */
   workbenchLayout?: WorkbenchLayoutState;

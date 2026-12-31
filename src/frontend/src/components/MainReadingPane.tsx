@@ -1,11 +1,16 @@
-import { lazy, Suspense, useMemo } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookOpen,
+  CheckCheck,
+  ChevronsRight,
   CodeXml,
   Columns2,
+  CopyX,
   FileDown,
   GitCompare,
   GitFork,
+  ListX,
   LoaderCircle,
   Minus,
   Pencil,
@@ -18,6 +23,7 @@ import {
 import { ReaderView } from './ReaderView';
 import { EditorView } from './EditorView';
 import { DiffView } from './DiffView';
+import { DocumentFindBar } from './DocumentFindBar';
 import { UpdateBanner } from './UpdateBanner';
 import { StatusBar } from './StatusBar';
 import { useAppStore, isTabDirty, selectActiveTab, tabsForRoot } from '../state/useAppStore';
@@ -34,6 +40,7 @@ const MODES: Array<{ mode: ViewMode; label: string; title: string }> = [
 
 interface MainReadingPaneProps {
   onRequestCloseTab: (tab: Tab) => void;
+  onRequestCloseTabs: (tabs: Tab[], actionLabel?: string) => void;
   onRequestRemoveRoot: (root: string) => void;
   onExportPdf: () => void;
   onNewMindMap: () => void;
@@ -42,6 +49,7 @@ interface MainReadingPaneProps {
 
 export function MainReadingPane({
   onRequestCloseTab,
+  onRequestCloseTabs,
   onExportPdf,
   onNewMindMap,
   onDragHandleMouseDown,
@@ -63,9 +71,142 @@ export function MainReadingPane({
   const openDiff = useAppStore((state) => state.openDiff);
   const closeDiff = useAppStore((state) => state.closeDiff);
   const setQuickOpenOpen = useAppStore((state) => state.setQuickOpenOpen);
+  const docFindOpen = useAppStore((state) => state.docFindOpen);
+  const requestDocFind = useAppStore((state) => state.requestDocFind);
+
+  const mainContentRef = useRef<HTMLDivElement>(null);
 
   const rootTabs = useMemo(() => tabsForRoot(tabs, currentRoot), [tabs, currentRoot]);
   const hasRoot = roots.length > 0;
+  const savedTabs = useMemo(() => rootTabs.filter((tab) => !isTabDirty(tab)), [rootTabs]);
+
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tabId: string } | null>(null);
+  const tabMenuRef = useRef<HTMLDivElement>(null);
+  const tabStripRef = useRef<HTMLDivElement>(null);
+
+  function openTabMenu(event: React.MouseEvent, tabId: string) {
+    event.preventDefault();
+    event.stopPropagation();
+    const width = 236;
+    const height = 196;
+    const margin = 8;
+    const x = Math.max(margin, Math.min(event.clientX, window.innerWidth - width - margin));
+    const y = Math.max(margin, Math.min(event.clientY, window.innerHeight - height - margin));
+    setTabMenu({ x, y, tabId });
+  }
+
+  function closeTabMenu() {
+    setTabMenu(null);
+  }
+
+  // Keep the portalled menu inside the viewport using its measured size.
+  useLayoutEffect(() => {
+    if (!tabMenu || !tabMenuRef.current) return;
+    const rect = tabMenuRef.current.getBoundingClientRect();
+    const margin = 8;
+    const x = Math.max(margin, Math.min(tabMenu.x, window.innerWidth - rect.width - margin));
+    const y = Math.max(margin, Math.min(tabMenu.y, window.innerHeight - rect.height - margin));
+    if (x !== tabMenu.x || y !== tabMenu.y) {
+      setTabMenu((previous) => (previous ? { ...previous, x, y } : previous));
+    }
+  }, [tabMenu]);
+
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (!target || !target.closest('.tab-context-menu')) closeTabMenu();
+    };
+    const closeOnKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeTabMenu();
+    };
+    const closeSimple = () => closeTabMenu();
+    window.addEventListener('mousedown', close, true);
+    window.addEventListener('keydown', closeOnKey, true);
+    window.addEventListener('resize', closeSimple);
+    window.addEventListener('blur', closeSimple);
+    window.addEventListener('scroll', closeSimple, true);
+    return () => {
+      window.removeEventListener('mousedown', close, true);
+      window.removeEventListener('keydown', closeOnKey, true);
+      window.removeEventListener('resize', closeSimple);
+      window.removeEventListener('blur', closeSimple);
+      window.removeEventListener('scroll', closeSimple, true);
+    };
+  }, [tabMenu]);
+
+  // If the tab this menu points at disappears, drop the menu silently.
+  useEffect(() => {
+    if (tabMenu && !rootTabs.some((tab) => tab.id === tabMenu.tabId)) {
+      setTabMenu(null);
+    }
+  }, [tabMenu, rootTabs]);
+
+  // When tabs overflow horizontally, keep the active tab scrolled into view.
+  useEffect(() => {
+    const strip = tabStripRef.current;
+    const activeId = activeTab?.id;
+    if (!strip || !activeId) return;
+    const element = Array.from(strip.querySelectorAll<HTMLElement>('.tab')).find(
+      (node) => node.dataset.tabId === activeId,
+    );
+    if (!element) return;
+    const stripRect = strip.getBoundingClientRect();
+    const tabRect = element.getBoundingClientRect();
+    const padding = 6;
+    if (tabRect.left < stripRect.left) {
+      strip.scrollLeft -= stripRect.left - tabRect.left + padding;
+    } else if (tabRect.right > stripRect.right) {
+      strip.scrollLeft += tabRect.right - stripRect.right + padding;
+    }
+  }, [activeTab?.id, rootTabs.length, currentRoot]);
+
+  const tabMenuTarget = tabMenu ? rootTabs.find((tab) => tab.id === tabMenu.tabId) : undefined;
+  const tabMenuIndex = tabMenuTarget
+    ? rootTabs.findIndex((tab) => tab.id === tabMenuTarget.id)
+    : -1;
+
+  type TabMenuAction = 'close' | 'others' | 'right' | 'saved' | 'all';
+
+  function runTabMenuAction(action: TabMenuAction) {
+    if (!tabMenu) return;
+    const tabId = tabMenu.tabId;
+    closeTabMenu();
+    // Re-locate the target in the freshest rootTabs at execution time.
+    const state = useAppStore.getState();
+    const latest = tabsForRoot(state.tabs, state.currentRoot);
+    const targetIndex = latest.findIndex((tab) => tab.id === tabId);
+    const targetTab = targetIndex >= 0 ? latest[targetIndex] : undefined;
+    if (!targetTab) return;
+    switch (action) {
+      case 'close':
+        onRequestCloseTab(targetTab);
+        break;
+      case 'others': {
+        const others = latest.filter((tab) => tab.id !== targetTab.id);
+        if (others.length > 0) onRequestCloseTabs(others, '关闭其他标签');
+        break;
+      }
+      case 'right': {
+        if (targetIndex >= latest.length - 1) return;
+        onRequestCloseTabs(latest.slice(targetIndex + 1), '关闭右侧标签页');
+        break;
+      }
+      case 'saved':
+        onRequestCloseTabs(latest.filter((tab) => !isTabDirty(tab)));
+        break;
+      case 'all':
+        onRequestCloseTabs(latest, '全部关闭标签');
+        break;
+    }
+  }
+
+  function closeAllRootTabs() {
+    const state = useAppStore.getState();
+    const latest = tabsForRoot(state.tabs, state.currentRoot);
+    if (latest.length === 0) return;
+    onRequestCloseTabs(latest, '全部关闭标签');
+  }
 
   return (
     <main className="main-pane wb-main-pane" aria-label="主要阅读区">
@@ -79,7 +220,17 @@ export function MainReadingPane({
         >
           <span className="wb-grip" aria-hidden="true">⋮⋮</span>
         </div>
-        <div className="tab-strip wb-tab-strip" role="tablist" aria-label="打开的文件">
+        <div
+          ref={tabStripRef}
+          className="tab-strip wb-tab-strip"
+          role="tablist"
+          aria-label="打开的文件"
+          onWheel={(event) => {
+            const strip = event.currentTarget;
+            if (strip.scrollWidth <= strip.clientWidth || event.deltaY === 0) return;
+            strip.scrollLeft += event.deltaY;
+          }}
+        >
           {rootTabs.length === 0 && <span className="tab-strip-empty">未打开文件</span>}
           {rootTabs.map((tab) => {
             const active = activeTab?.id === tab.id;
@@ -87,12 +238,14 @@ export function MainReadingPane({
             return (
               <div
                 key={tab.id}
+                data-tab-id={tab.id}
                 className={`tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}`}
                 role="tab"
                 aria-selected={active}
                 tabIndex={active ? 0 : -1}
                 title={`${tab.path}${dirty ? '  • 未保存' : ''}`}
                 onClick={() => setActiveTab(tab.id)}
+                onContextMenu={(event) => openTabMenu(event, tab.id)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
@@ -135,6 +288,17 @@ export function MainReadingPane({
             );
           })}
         </div>
+        {rootTabs.length > 0 && (
+          <button
+            type="button"
+            className="wb-close-all-tabs"
+            title="全部关闭当前根目录标签"
+            aria-label="全部关闭"
+            onClick={closeAllRootTabs}
+          >
+            <ListX size={15} />
+          </button>
+        )}
         <button
           type="button"
           className="wb-quick-open"
@@ -146,6 +310,70 @@ export function MainReadingPane({
           <kbd>Ctrl P</kbd>
         </button>
       </div>
+
+      {tabMenu && tabMenuTarget && createPortal(
+        <div
+          ref={tabMenuRef}
+          className="context-menu tab-context-menu"
+          style={{ left: tabMenu.x, top: tabMenu.y }}
+          role="menu"
+          aria-label="标签页操作"
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="context-menu-option"
+            onClick={() => runTabMenuAction('close')}
+          >
+            <X size={14} />
+            <span className="context-menu-option-text">关闭</span>
+            <span className="context-menu-shortcut">Ctrl+W</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="context-menu-option"
+            disabled={rootTabs.length <= 1}
+            onClick={() => runTabMenuAction('others')}
+          >
+            <CopyX size={14} />
+            <span className="context-menu-option-text">关闭其他</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="context-menu-option"
+            disabled={tabMenuIndex < 0 || tabMenuIndex >= rootTabs.length - 1}
+            onClick={() => runTabMenuAction('right')}
+          >
+            <ChevronsRight size={14} />
+            <span className="context-menu-option-text">关闭右侧标签页</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="context-menu-option"
+            disabled={savedTabs.length === 0}
+            onClick={() => runTabMenuAction('saved')}
+          >
+            <CheckCheck size={14} />
+            <span className="context-menu-option-text">关闭已保存</span>
+          </button>
+          <div className="context-menu-separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="context-menu-option"
+            disabled={rootTabs.length === 0}
+            onClick={() => runTabMenuAction('all')}
+          >
+            <ListX size={14} />
+            <span className="context-menu-option-text">全部关闭</span>
+          </button>
+        </div>,
+        document.body,
+      )}
 
       <div className="wb-reading-bar">
         <div className="segmented mode-switch wb-mode-switch" role="group" aria-label="视图模式">
@@ -246,6 +474,17 @@ export function MainReadingPane({
         <div className="wb-reading-right">
           <button
             type="button"
+            className={`topbar-button find-button${docFindOpen ? ' active' : ''}`}
+            disabled={!activeTab}
+            onClick={() => requestDocFind(false)}
+            title="在当前文档中查找 (Ctrl+F)"
+            aria-label="在当前文档中查找"
+          >
+            <Search size={15} />
+            <span>查找</span>
+          </button>
+          <button
+            type="button"
             className={`topbar-button diff-button${diffOpen ? ' active' : ''}`}
             onClick={() => {
               if (diffOpen) closeDiff();
@@ -268,7 +507,8 @@ export function MainReadingPane({
         </div>
       </div>
 
-      <div className="main-content">
+      <div className="main-content" ref={mainContentRef}>
+        <DocumentFindBar containerRef={mainContentRef} />
         {!activeTab ? (
           <WelcomeScreen
             hasRoot={hasRoot}

@@ -404,9 +404,14 @@ public sealed class BridgeRouter : IDisposable
 
             case "fs.searchContent":
             {
-                var rootPath = p.RequireString("rootPath");
                 var query = p.RequireString("query");
                 var caseSensitive = p.GetBool("caseSensitive", false);
+                var rootPaths = p.GetStringList("rootPaths", required: false);
+                if (rootPaths != null && rootPaths.Count > 0)
+                {
+                    return await _files.SearchContentMultiAsync(rootPaths, query, caseSensitive, ct).ConfigureAwait(false);
+                }
+                var rootPath = p.RequireString("rootPath");
                 return await _files.SearchContentAsync(rootPath, query, caseSensitive, ct).ConfigureAwait(false);
             }
 

@@ -76,6 +76,7 @@ public sealed class SearchHit
 {
     public required string Path { get; init; }
     public required string RelativePath { get; init; }
+    public string? RootPath { get; init; }
     public int Line { get; init; }
     public int Column { get; init; }
     public required string LineText { get; init; }

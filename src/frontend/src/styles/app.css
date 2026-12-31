@@ -1219,6 +1219,57 @@ html[data-theme='light'][data-glass='on'] .welcome-tips {
   flex: none;
 }
 
+.tree-controls-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Compact sort dropdown trigger in the file-tree controls row. */
+.tree-sort-button {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  background: var(--input-fill);
+  color: var(--pl-text-secondary);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--pl-dur-nav) var(--pl-ease),
+    color var(--pl-dur-nav) var(--pl-ease),
+    border-color var(--pl-dur-nav) var(--pl-ease);
+}
+
+.tree-sort-button svg {
+  flex: none;
+  color: var(--pl-blue);
+}
+
+.tree-sort-button:hover,
+.tree-sort-button.open {
+  background: var(--hover-fill);
+  color: var(--pl-head-strong);
+  border-color: color-mix(in srgb, var(--pl-blue) 42%, var(--control-border));
+}
+
+.tree-sort-label {
+  max-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Recessed glass fields (filter, search, prompt, root select). */
 .filter-box {
   display: flex;
@@ -1538,6 +1589,63 @@ html[data-theme='light'][data-glass='on'] .welcome-tips {
   margin: 5px 8px;
 }
 
+/* Extended menu options: radio check slot, main text, shortcut / submenu arrow. */
+.context-menu-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.context-menu-check svg,
+.context-menu button .context-menu-check svg {
+  color: var(--pl-blue) !important;
+}
+
+.context-menu-option-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.context-menu-shortcut {
+  flex: none;
+  margin-left: auto;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--pl-mute);
+}
+
+.context-menu-arrow {
+  flex: none;
+  margin-left: auto;
+}
+
+.context-menu button.selected {
+  background: var(--select-fill);
+  color: var(--pl-head-strong);
+}
+
+.context-menu button.context-menu-parent.open,
+.context-menu button.context-menu-parent:hover {
+  background: var(--select-fill);
+  color: var(--pl-head-strong);
+}
+
+.context-menu.context-menu-submenu,
+.context-menu.tree-sort-menu {
+  z-index: 2100;
+  min-width: 204px;
+}
+
+.context-menu.tab-context-menu {
+  z-index: 2300;
+  min-width: 224px;
+}
+
 .topbar-file-menu {
   z-index: 2300;
   min-width: 236px;
@@ -1616,6 +1724,26 @@ html[data-theme='light'][data-glass='on'] .welcome-tips {
   padding: 0 2px;
 }
 
+.search-scope-switch {
+  width: 100%;
+  display: flex;
+  padding: 2px;
+  border-radius: 9px;
+}
+
+.search-scope-switch button {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 550;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .search-results {
   flex: 1;
   min-height: 0;
@@ -1689,6 +1817,20 @@ html[data-theme='light'][data-glass='on'] .welcome-tips {
   color: var(--pl-blue);
 }
 
+.search-hit-root {
+  flex: none;
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--pl-blue) 14%, transparent);
+  color: var(--pl-blue);
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .search-hit-path {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1724,6 +1866,160 @@ html[data-theme='light'][data-glass='on'] .welcome-tips {
   padding: 0 2px;
   font-weight: 650;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pl-blue) 26%, transparent);
+}
+
+/* ==========================================================================
+   In-document Find Bar (Ctrl+F) & Custom Highlight API marks
+   ========================================================================== */
+
+.doc-find-bar {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 32px);
+  padding: 5px 6px;
+  border: 1px solid var(--card-border-strong);
+  border-radius: var(--pl-radius-popup);
+  background: var(--popup-fill);
+  box-shadow: var(--popup-shadow);
+  color: var(--pl-head);
+  animation: modal-in 0.12s var(--pl-ease);
+}
+
+.doc-find-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 240px;
+  min-width: 140px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  background: var(--input-fill);
+  color: var(--pl-mute);
+  transition:
+    border-color var(--pl-dur-in) var(--pl-ease),
+    box-shadow var(--pl-dur-in) var(--pl-ease);
+}
+
+.doc-find-input-wrap:focus-within {
+  border-color: var(--pl-blue);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pl-blue) 50%, transparent);
+}
+
+.doc-find-input-wrap.no-results {
+  border-color: color-mix(in srgb, var(--pl-danger) 55%, var(--control-border));
+}
+
+.doc-find-icon {
+  flex: none;
+  color: var(--pl-mute);
+}
+
+.doc-find-input-wrap:focus-within .doc-find-icon {
+  color: var(--pl-blue);
+}
+
+.doc-find-input-wrap input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--pl-head);
+  font-size: 12.5px;
+}
+
+.doc-find-input-wrap input::placeholder {
+  color: var(--pl-mute);
+}
+
+.doc-find-count {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--pl-mute);
+  white-space: nowrap;
+}
+
+.doc-find-count.empty {
+  color: var(--pl-danger);
+}
+
+.doc-find-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pl-text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--pl-dur-nav) var(--pl-ease),
+    color var(--pl-dur-nav) var(--pl-ease),
+    border-color var(--pl-dur-nav) var(--pl-ease);
+}
+
+.doc-find-btn:hover:not(:disabled) {
+  background: var(--hover-fill);
+  color: var(--pl-head-strong);
+}
+
+.doc-find-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.doc-find-case {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.doc-find-case.active {
+  background: var(--select-fill);
+  border-color: color-mix(in srgb, var(--pl-blue) 42%, transparent);
+  color: var(--pl-blue);
+}
+
+::highlight(doc-find) {
+  background-color: rgba(250, 204, 21, 0.32);
+  color: inherit;
+}
+
+::highlight(doc-find-current) {
+  background-color: rgba(249, 115, 22, 0.72);
+  color: #ffffff;
+}
+
+html[data-theme='dark'] ::highlight(doc-find) {
+  background-color: rgba(250, 204, 21, 0.28);
+}
+
+html[data-theme='dark'] ::highlight(doc-find-current) {
+  background-color: rgba(245, 158, 11, 0.78);
+  color: #0b1220;
+}
+
+[data-doc-find-match='all'] {
+  background-color: rgba(250, 204, 21, 0.16) !important;
+  border-radius: 4px;
+}
+
+[data-doc-find-match='current'] {
+  background-color: rgba(249, 115, 22, 0.26) !important;
+  box-shadow: 0 0 0 1.5px rgba(249, 115, 22, 0.72);
+  border-radius: 4px;
 }
 
 .search-hint {
@@ -4124,17 +4420,27 @@ button.root-switcher.open {
   display: grid;
   place-items: center;
   padding: 0;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
-  color: var(--pl-mute);
+  color: var(--pl-text-secondary);
   cursor: pointer;
-  transition: background-color var(--pl-dur-nav) var(--pl-ease), color var(--pl-dur-nav) var(--pl-ease);
+  transition:
+    background-color var(--pl-dur-nav) var(--pl-ease),
+    color var(--pl-dur-nav) var(--pl-ease),
+    border-color var(--pl-dur-nav) var(--pl-ease);
 }
 
 .root-menu-remove:hover {
   background: var(--pl-danger-bg);
+  border-color: color-mix(in srgb, var(--pl-danger) 30%, transparent);
   color: var(--pl-danger);
+}
+
+.root-menu-remove:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--pl-blue) 62%, transparent);
+  outline-offset: 1px;
+  color: var(--pl-blue);
 }
 
 .root-menu-empty {
@@ -4170,6 +4476,51 @@ button.root-switcher.open {
 .root-menu-add:hover {
   background: var(--select-fill);
   transform: translateX(2px);
+}
+
+.root-menu-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.root-menu-actions .root-menu-add,
+.root-menu-actions .root-menu-clear {
+  flex: 1 1 120px;
+  width: auto;
+  min-width: 0;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+
+.root-menu-clear {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--pl-danger);
+  font-size: 12.5px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--pl-dur-nav) var(--pl-ease),
+    transform var(--pl-dur-nav) var(--pl-ease);
+}
+
+.root-menu-clear:hover {
+  background: var(--pl-danger-bg);
+  transform: translateX(2px);
+}
+
+.root-menu-clear:focus-visible,
+.root-menu-add:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--pl-blue) 62%, transparent);
+  outline-offset: 1px;
 }
 
 /* Collapsible outline rows */

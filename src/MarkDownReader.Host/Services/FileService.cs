@@ -130,6 +130,17 @@ public sealed class FileService
                 var children = BuildDirectoryChildren(subPath, onlyMarkdown, ct);
                 if (onlyMarkdown && children.Count == 0) continue; // drop directories without markdown/text matches
 
+                long? dirMtimeMs = null;
+                try
+                {
+                    dirMtimeMs = new DateTimeOffset(new DirectoryInfo(entry).LastWriteTimeUtc)
+                        .ToUnixTimeMilliseconds();
+                }
+                catch
+                {
+                    dirMtimeMs = null; // directory vanished or timestamp unreadable
+                }
+
                 directories.Add(new FileNode
                 {
                     Name = name,
@@ -137,7 +148,7 @@ public sealed class FileService
                     IsDirectory = true,
                     Children = children,
                     Size = null,
-                    MtimeMs = null,
+                    MtimeMs = dirMtimeMs,
                 });
             }
             else
@@ -884,6 +895,11 @@ public sealed class FileService
         return Task.Run(() => SearchCoreAsync(rootPath, query ?? string.Empty, caseSensitive, ct), ct);
     }
 
+    public Task<SearchResult> SearchContentMultiAsync(IReadOnlyList<string> rootPaths, string query, bool caseSensitive, CancellationToken ct = default)
+    {
+        return Task.Run(() => SearchMultiCoreAsync(rootPaths, query ?? string.Empty, caseSensitive, ct), ct);
+    }
+
     private async Task<SearchResult> SearchCoreAsync(string rootPath, string query, bool caseSensitive, CancellationToken ct)
     {
         var rootFull = _policy.EnsureAllowed(rootPath);
@@ -897,7 +913,60 @@ public sealed class FileService
         }
 
         var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        await SearchDirectoryAsync(rootFull, rootFull, query, comparison, hits, state, ct).ConfigureAwait(false);
+        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await SearchDirectoryAsync(rootFull, rootFull, query, comparison, hits, state, seenFiles, ct).ConfigureAwait(false);
+        return new SearchResult { Hits = hits, Truncated = state.Truncated, FilesScanned = state.FilesScanned };
+    }
+
+    private async Task<SearchResult> SearchMultiCoreAsync(IReadOnlyList<string> rootPaths, string query, bool caseSensitive, CancellationToken ct)
+    {
+        var state = new SearchState();
+        var hits = new List<SearchHit>();
+        if (query.Length == 0 || rootPaths.Count == 0)
+        {
+            return new SearchResult { Hits = hits, Truncated = false, FilesScanned = 0 };
+        }
+
+        // Single-root callers still get strict directory validation errors.
+        if (rootPaths.Count == 1)
+        {
+            return await SearchCoreAsync(rootPaths[0], query, caseSensitive, ct).ConfigureAwait(false);
+        }
+
+        var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var seenRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var validRootCount = 0;
+        Exception? lastRootError = null;
+
+        foreach (var rawRoot in rootPaths)
+        {
+            if (state.Truncated) break;
+            ct.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(rawRoot)) continue;
+
+            string rootFull;
+            try
+            {
+                rootFull = _policy.EnsureAllowed(rawRoot);
+                RequireDirectory(rootFull, "搜索根目录");
+            }
+            catch (Exception ex) when (ex is BridgeException or IOException or UnauthorizedAccessException)
+            {
+                lastRootError = ex;
+                continue; // skip unreachable / vanished root when searching across multiple roots
+            }
+
+            if (!seenRoots.Add(rootFull)) continue;
+            validRootCount++;
+            await SearchDirectoryAsync(rootFull, rootFull, query, comparison, hits, state, seenFiles, ct).ConfigureAwait(false);
+        }
+
+        if (validRootCount == 0 && lastRootError != null)
+        {
+            throw lastRootError;
+        }
+
         return new SearchResult { Hits = hits, Truncated = state.Truncated, FilesScanned = state.FilesScanned };
     }
 
@@ -908,6 +977,7 @@ public sealed class FileService
         StringComparison comparison,
         List<SearchHit> hits,
         SearchState state,
+        HashSet<string> seenFiles,
         CancellationToken ct)
     {
         if (state.Truncated) return;
@@ -961,6 +1031,7 @@ public sealed class FileService
             string fullFile;
             try { fullFile = Path.TrimEndingDirectorySeparator(Path.GetFullPath(file)); }
             catch { continue; }
+            if (!seenFiles.Add(fullFile)) continue; // avoid duplicate hits across nested roots
 
             long length;
             try
@@ -1009,6 +1080,7 @@ public sealed class FileService
                 {
                     Path = fullFile,
                     RelativePath = Path.GetRelativePath(rootFull, fullFile).Replace('\\', '/'),
+                    RootPath = rootFull,
                     Line = i + 1,
                     Column = index + 1,
                     LineText = BuildSnippet(line, index, query.Length),
@@ -1019,7 +1091,7 @@ public sealed class FileService
         foreach (var subDirectory in subDirectories)
         {
             if (state.Truncated) return;
-            await SearchDirectoryAsync(rootFull, subDirectory, query, comparison, hits, state, ct).ConfigureAwait(false);
+            await SearchDirectoryAsync(rootFull, subDirectory, query, comparison, hits, state, seenFiles, ct).ConfigureAwait(false);
         }
     }
 

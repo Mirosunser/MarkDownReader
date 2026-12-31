@@ -2,6 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   ChevronDown,
   ChevronRight,
@@ -24,10 +27,18 @@ import {
 import { invoke } from '../bridge/host';
 import { ConfirmDialog, PromptDialog } from './Modal';
 import { selectActiveTab, useAppStore } from '../state/useAppStore';
-import type { FileNode, SearchHit, SearchResult, SidebarTab } from '../types';
+import type {
+  FileNode,
+  FileSortBy,
+  FileSortOrder,
+  SearchHit,
+  SearchResult,
+  SidebarTab,
+} from '../types';
 import { copyText } from '../utils/clipboard';
 import { emitFileCommand, subscribeFileCommands } from '../utils/fileCommands';
 import type { FileCommand } from '../utils/fileCommands';
+import { sortFileTree } from '../utils/fileSort';
 import {
   basename,
   dirname,
@@ -47,6 +58,19 @@ interface ContextMenuState {
   y: number;
   node: FileNode;
 }
+
+const FILE_SORT_BY_OPTIONS: Array<{ value: FileSortBy; label: string }> = [
+  { value: 'name', label: '名称' },
+  { value: 'mtime', label: '修改日期' },
+  { value: 'type', label: '类型' },
+];
+
+const FILE_SORT_ORDER_OPTIONS: Array<{ value: FileSortOrder; label: string }> = [
+  { value: 'asc', label: '递增' },
+  { value: 'desc', label: '递减' },
+];
+
+const MENU_MARGIN = 8;
 
 type PromptState =
   | { kind: 'new-file'; dirPath: string; initialValue: string }
@@ -83,6 +107,10 @@ function FilesPanel() {
   const currentRoot = useAppStore((state) => state.currentRoot);
   const onlyMarkdown = useAppStore((state) => state.onlyMarkdown);
   const setOnlyMarkdown = useAppStore((state) => state.setOnlyMarkdown);
+  const fileSortBy = useAppStore((state) => state.fileSortBy);
+  const fileSortOrder = useAppStore((state) => state.fileSortOrder);
+  const setFileSortBy = useAppStore((state) => state.setFileSortBy);
+  const setFileSortOrder = useAppStore((state) => state.setFileSortOrder);
   const treeVersion = useAppStore((state) => state.treeVersion);
   const activeTab = useAppStore(selectActiveTab);
   const openFile = useAppStore((state) => state.openFile);
@@ -96,8 +124,15 @@ function FilesPanel() {
   const [filter, setFilter] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [sortMenu, setSortMenu] = useState<{ x: number; y: number } | null>(null);
+  const [sortSubmenuOpen, setSortSubmenuOpen] = useState(false);
+  const [submenuPos, setSubmenuPos] = useState<{ x: number; y: number } | null>(null);
   const [prompt, setPrompt] = useState<PromptState | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null);
+  const sortMenuRef = useRef<HTMLDivElement>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+  const submenuRef = useRef<HTMLDivElement>(null);
+  const sortSubmenuAnchorRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setFilter('');
@@ -105,6 +140,9 @@ function FilesPanel() {
     setTree(null);
     setError(null);
     setContextMenu(null);
+    setSortMenu(null);
+    setSortSubmenuOpen(false);
+    setSubmenuPos(null);
     setPrompt(null);
     setDeleteTarget(null);
   }, [currentRoot]);
@@ -161,9 +199,75 @@ function FilesPanel() {
     };
   }, [contextMenu]);
 
+  // Clear the "排序方式" submenu whenever its parent context menu goes away.
+  useEffect(() => {
+    if (!contextMenu) {
+      setSortSubmenuOpen(false);
+      setSubmenuPos(null);
+    }
+  }, [contextMenu]);
+
+  useEffect(() => {
+    if (!sortMenu) return;
+    const close = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (!target) return;
+      if (target.closest('.tree-sort-menu') || target.closest('.tree-sort-button')) return;
+      setSortMenu(null);
+    };
+    const closeOnKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSortMenu(null);
+    };
+    const closeSimple = () => setSortMenu(null);
+    window.addEventListener('mousedown', close, true);
+    window.addEventListener('keydown', closeOnKey, true);
+    window.addEventListener('resize', closeSimple);
+    window.addEventListener('blur', closeSimple);
+    window.addEventListener('scroll', closeSimple, true);
+    return () => {
+      window.removeEventListener('mousedown', close, true);
+      window.removeEventListener('keydown', closeOnKey, true);
+      window.removeEventListener('resize', closeSimple);
+      window.removeEventListener('blur', closeSimple);
+      window.removeEventListener('scroll', closeSimple, true);
+    };
+  }, [sortMenu]);
+
+  // Clamp portalled menus against the real measured size (narrow windows / bottom edges).
+  useLayoutEffect(() => {
+    if (!contextMenu || !contextMenuRef.current) return;
+    const rect = contextMenuRef.current.getBoundingClientRect();
+    const x = Math.max(MENU_MARGIN, Math.min(contextMenu.x, window.innerWidth - rect.width - MENU_MARGIN));
+    const y = Math.max(MENU_MARGIN, Math.min(contextMenu.y, window.innerHeight - rect.height - MENU_MARGIN));
+    if (x !== contextMenu.x || y !== contextMenu.y) {
+      setContextMenu((previous) => (previous ? { ...previous, x, y } : previous));
+    }
+  }, [contextMenu]);
+
+  useLayoutEffect(() => {
+    if (!sortMenu || !sortMenuRef.current) return;
+    const rect = sortMenuRef.current.getBoundingClientRect();
+    const x = Math.max(MENU_MARGIN, Math.min(sortMenu.x, window.innerWidth - rect.width - MENU_MARGIN));
+    const y = Math.max(MENU_MARGIN, Math.min(sortMenu.y, window.innerHeight - rect.height - MENU_MARGIN));
+    if (x !== sortMenu.x || y !== sortMenu.y) setSortMenu({ x, y });
+  }, [sortMenu]);
+
+  useLayoutEffect(() => {
+    if (!contextMenu || !sortSubmenuOpen || !submenuPos || !submenuRef.current) return;
+    const rect = submenuRef.current.getBoundingClientRect();
+    const x = Math.max(MENU_MARGIN, Math.min(submenuPos.x, window.innerWidth - rect.width - MENU_MARGIN));
+    const y = Math.max(MENU_MARGIN, Math.min(submenuPos.y, window.innerHeight - rect.height - MENU_MARGIN));
+    if (x !== submenuPos.x || y !== submenuPos.y) setSubmenuPos({ x, y });
+  }, [contextMenu, sortSubmenuOpen, submenuPos]);
+
   const filteredTree = useMemo(
     () => (tree ? filterTree(tree, filter, true) : null),
     [tree, filter],
+  );
+
+  const sortedTree = useMemo(
+    () => (filteredTree ? sortFileTree(filteredTree, fileSortBy, fileSortOrder) : null),
+    [filteredTree, fileSortBy, fileSortOrder],
   );
 
   const effectiveExpanded = useMemo(() => {
@@ -174,9 +278,9 @@ function FilesPanel() {
       if (node.children && node.children.length > 0) keys.add(pathKey(node.path));
       node.children?.forEach(walk);
     };
-    if (filteredTree) walk(filteredTree);
+    if (sortedTree) walk(sortedTree);
     return keys;
-  }, [filteredTree, filter, expanded]);
+  }, [sortedTree, filter, expanded]);
 
   const toggleExpanded = useCallback((path: string) => {
     setExpanded((previous) => {
@@ -192,10 +296,109 @@ function FilesPanel() {
     event.preventDefault();
     event.stopPropagation();
     const width = 236;
-    const height = node.isDirectory ? 318 : 286;
-    const x = Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8));
-    const y = Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8));
+    // Includes the extra "排序方式" row and separator added above "移入回收站".
+    const height = node.isDirectory ? 362 : 330;
+    const x = Math.max(MENU_MARGIN, Math.min(event.clientX, window.innerWidth - width - MENU_MARGIN));
+    const y = Math.max(MENU_MARGIN, Math.min(event.clientY, window.innerHeight - height - MENU_MARGIN));
+    setSortMenu(null);
+    setSortSubmenuOpen(false);
+    setSubmenuPos(null);
     setContextMenu({ x, y, node });
+  }
+
+  function toggleSortMenu(event: React.MouseEvent<HTMLButtonElement>) {
+    if (sortMenu) {
+      setSortMenu(null);
+      return;
+    }
+    setContextMenu(null);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const width = 204;
+    const height = 196;
+    const x = Math.max(MENU_MARGIN, Math.min(rect.right - width, window.innerWidth - width - MENU_MARGIN));
+    let y = rect.bottom + 6;
+    if (y + height > window.innerHeight - MENU_MARGIN) y = rect.top - height - 6;
+    y = Math.max(MENU_MARGIN, Math.min(y, window.innerHeight - height - MENU_MARGIN));
+    setSortMenu({ x, y });
+  }
+
+  function openSortSubmenu() {
+    const parent = contextMenuRef.current;
+    const anchor = sortSubmenuAnchorRef.current;
+    if (!parent || !anchor) return;
+    const parentRect = parent.getBoundingClientRect();
+    const anchorRect = anchor.getBoundingClientRect();
+    const width = 204;
+    const height = 196;
+    let x = parentRect.right + 4;
+    if (x + width > window.innerWidth - MENU_MARGIN) x = parentRect.left - width - 4;
+    x = Math.max(MENU_MARGIN, Math.min(x, window.innerWidth - width - MENU_MARGIN));
+    let y = anchorRect.top - 6;
+    if (y + height > window.innerHeight - MENU_MARGIN) y = window.innerHeight - MENU_MARGIN - height;
+    y = Math.max(MENU_MARGIN, Math.min(y, window.innerHeight - height - MENU_MARGIN));
+    setSubmenuPos({ x, y });
+    setSortSubmenuOpen(true);
+  }
+
+  function closeAllMenus() {
+    setSortMenu(null);
+    setContextMenu(null);
+    setSortSubmenuOpen(false);
+    setSubmenuPos(null);
+  }
+
+  function chooseSortBy(next: FileSortBy) {
+    setFileSortBy(next);
+    closeAllMenus();
+  }
+
+  function chooseSortOrder(next: FileSortOrder) {
+    setFileSortOrder(next);
+    closeAllMenus();
+  }
+
+  function renderSortOptions() {
+    return (
+      <>
+        {FILE_SORT_BY_OPTIONS.map((option) => {
+          const active = fileSortBy === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="menuitemradio"
+              aria-checked={active}
+              className={`context-menu-option${active ? ' selected' : ''}`}
+              onClick={() => chooseSortBy(option.value)}
+            >
+              <span className="context-menu-check" aria-hidden="true">
+                {active && <Check size={13} />}
+              </span>
+              <span className="context-menu-option-text">{option.label}</span>
+            </button>
+          );
+        })}
+        <div className="context-menu-separator" role="separator" />
+        {FILE_SORT_ORDER_OPTIONS.map((option) => {
+          const active = fileSortOrder === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="menuitemradio"
+              aria-checked={active}
+              className={`context-menu-option${active ? ' selected' : ''}`}
+              onClick={() => chooseSortOrder(option.value)}
+            >
+              <span className="context-menu-check" aria-hidden="true">
+                {active && <Check size={13} />}
+              </span>
+              <span className="context-menu-option-text">{option.label}</span>
+            </button>
+          );
+        })}
+      </>
+    );
   }
 
   function handleNodeClick(node: FileNode) {
@@ -388,6 +591,10 @@ function FilesPanel() {
   };
 
   const menuNode = contextMenu?.node;
+  const sortByLabel =
+    FILE_SORT_BY_OPTIONS.find((option) => option.value === fileSortBy)?.label ?? '名称';
+  const sortOrderLabel =
+    FILE_SORT_ORDER_OPTIONS.find((option) => option.value === fileSortOrder)?.label ?? '递增';
 
   return (
     <>
@@ -421,14 +628,29 @@ function FilesPanel() {
                 </button>
               )}
             </div>
-            <label className="checkbox-row" title="仅显示 .md / .markdown / .mdx / .txt 文件">
-              <input
-                type="checkbox"
-                checked={onlyMarkdown}
-                onChange={(event) => setOnlyMarkdown(event.target.checked)}
-              />
-              <span>仅 Markdown/文本</span>
-            </label>
+            <div className="tree-controls-meta">
+              <label className="checkbox-row" title="仅显示 .md / .markdown / .mdx / .txt 文件">
+                <input
+                  type="checkbox"
+                  checked={onlyMarkdown}
+                  onChange={(event) => setOnlyMarkdown(event.target.checked)}
+                />
+                <span>仅 Markdown/文本</span>
+              </label>
+              <button
+                type="button"
+                className={`tree-sort-button${sortMenu ? ' open' : ''}`}
+                title={`排序：${sortByLabel} · ${sortOrderLabel}`}
+                aria-label={`排序方式：${sortByLabel}，${sortOrderLabel}`}
+                aria-haspopup="menu"
+                aria-expanded={Boolean(sortMenu)}
+                onClick={toggleSortMenu}
+              >
+                <ArrowUpDown size={12} />
+                <span className="tree-sort-label">{sortByLabel}</span>
+                {fileSortOrder === 'asc' ? <ArrowUp size={10} /> : <ArrowDown size={10} />}
+              </button>
+            </div>
           </div>
           <div className="tree-scroll" role="tree" aria-label="文件树">
             {error ? (
@@ -444,8 +666,8 @@ function FilesPanel() {
                 <LoaderCircle size={18} className="spin" />
                 <span>正在载入文件树…</span>
               </div>
-            ) : filteredTree && filteredTree.children && filteredTree.children.length > 0 ? (
-              filteredTree.children.map((child) => renderNode(child, 0))
+            ) : sortedTree && sortedTree.children && sortedTree.children.length > 0 ? (
+              sortedTree.children.map((child) => renderNode(child, 0))
             ) : (
               <div className="sidebar-message">
                 <span>{filter.trim() ? '没有匹配的文件' : onlyMarkdown ? '此目录下没有 Markdown/文本文件' : '此目录为空'}</span>
@@ -457,9 +679,17 @@ function FilesPanel() {
 
       {contextMenu && menuNode && createPortal(
         <div
+          ref={contextMenuRef}
           className="context-menu"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           role="menu"
+          onMouseOver={(event) => {
+            if (!sortSubmenuOpen) return;
+            const button = (event.target as Element | null)?.closest('button');
+            if (button && !button.classList.contains('context-menu-parent')) {
+              setSortSubmenuOpen(false);
+            }
+          }}
         >
           {menuNode.isDirectory ? (
             <>
@@ -493,6 +723,23 @@ function FilesPanel() {
           </button>
           <div className="context-menu-separator" />
           <button
+            ref={sortSubmenuAnchorRef}
+            type="button"
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={sortSubmenuOpen}
+            className={`context-menu-option context-menu-parent${sortSubmenuOpen ? ' open' : ''}`}
+            onMouseEnter={() => {
+              if (!sortSubmenuOpen) openSortSubmenu();
+            }}
+            onClick={() => openSortSubmenu()}
+          >
+            <ArrowUpDown size={15} />
+            <span className="context-menu-option-text">排序方式</span>
+            <ChevronRight size={13} className="context-menu-arrow" />
+          </button>
+          <div className="context-menu-separator" />
+          <button
             type="button"
             role="menuitem"
             className="danger"
@@ -500,6 +747,33 @@ function FilesPanel() {
           >
             <Trash size={15} /> 移入回收站
           </button>
+        </div>,
+        document.body,
+      )}
+
+      {sortMenu && createPortal(
+        <div
+          ref={sortMenuRef}
+          className="context-menu tree-sort-menu"
+          style={{ left: sortMenu.x, top: sortMenu.y }}
+          role="menu"
+          aria-label="排序方式"
+        >
+          {renderSortOptions()}
+        </div>,
+        document.body,
+      )}
+
+      {contextMenu && sortSubmenuOpen && submenuPos && createPortal(
+        <div
+          ref={submenuRef}
+          className="context-menu context-menu-submenu"
+          style={{ left: submenuPos.x, top: submenuPos.y }}
+          role="menu"
+          aria-label="排序方式"
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          {renderSortOptions()}
         </div>,
         document.body,
       )}
@@ -554,9 +828,11 @@ function FilesPanel() {
   );
 }
 
-function highlightSnippet(text: string, query: string): ReactNode {
+function highlightSnippet(text: string, query: string, caseSensitive: boolean): ReactNode {
   if (!query) return text;
-  const index = text.toLowerCase().indexOf(query.toLowerCase());
+  const haystack = caseSensitive ? text : text.toLowerCase();
+  const needle = caseSensitive ? query : query.toLowerCase();
+  const index = haystack.indexOf(needle);
   if (index < 0) return text;
   return (
     <>
@@ -567,19 +843,40 @@ function highlightSnippet(text: string, query: string): ReactNode {
   );
 }
 
+type SearchScope = 'current' | 'all';
+
 function SearchPanel() {
+  const roots = useAppStore((state) => state.roots);
   const root = useAppStore((state) => state.currentRoot);
   const searchFocusNonce = useAppStore((state) => state.searchFocusNonce);
   const openFile = useAppStore((state) => state.openFile);
   const showToast = useAppStore((state) => state.showToast);
   const [query, setQuery] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
+  const [scope, setScope] = useState<SearchScope>('current');
   const [results, setResults] = useState<SearchResult | null>(null);
   const [searchedQuery, setSearchedQuery] = useState('');
+  const [searchedCaseSensitive, setSearchedCaseSensitive] = useState(false);
+  const [searchedScope, setSearchedScope] = useState<SearchScope>('current');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestSequence = useRef(0);
+  const searchedScopeRef = useRef<SearchScope>('current');
+  const effectiveScope: SearchScope = roots.length > 1 ? scope : 'current';
+  const rootsSignature = useMemo(() => roots.map(pathKey).join('|'), [roots]);
+
+  const clearSearchResults = useCallback(() => {
+    requestSequence.current += 1;
+    setResults(null);
+    setSearchedQuery('');
+    setError(null);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    searchedScopeRef.current = searchedScope;
+  }, [searchedScope]);
 
   useEffect(() => {
     if (searchFocusNonce <= 0) return;
@@ -590,13 +887,18 @@ function SearchPanel() {
     return () => window.clearTimeout(timer);
   }, [searchFocusNonce]);
 
+  // Clear single-root results when switching roots, but keep multi-root results
+  // intact so clicking hits across different folders doesn't wipe the result list.
   useEffect(() => {
-    requestSequence.current += 1;
-    setResults(null);
-    setSearchedQuery('');
-    setError(null);
-    setLoading(false);
-  }, [root]);
+    if (searchedScopeRef.current === 'all') return;
+    clearSearchResults();
+  }, [root, clearSearchResults]);
+
+  // If the imported roots list itself changes (added/removed), reset stale multi-root results.
+  useEffect(() => {
+    if (searchedScopeRef.current !== 'all') return;
+    clearSearchResults();
+  }, [rootsSignature, clearSearchResults]);
 
   useEffect(() => {
     return () => {
@@ -604,8 +906,16 @@ function SearchPanel() {
     };
   }, []);
 
+  function handleScopeChange(nextScope: SearchScope) {
+    if (nextScope === effectiveScope) return;
+    setScope(nextScope);
+    clearSearchResults();
+  }
+
   async function runSearch() {
-    if (!root) {
+    const targetRoots =
+      effectiveScope === 'all' ? roots : root ? [root] : roots.length > 0 ? [roots[0]] : [];
+    if (targetRoots.length === 0) {
       showToast('请先添加根目录', 'info');
       return;
     }
@@ -619,14 +929,16 @@ function SearchPanel() {
     setLoading(true);
     setError(null);
     try {
-      const response = await invoke<SearchResult>(
-        'fs.searchContent',
-        { rootPath: root, query: q, caseSensitive },
-        120000,
-      );
+      const payload =
+        effectiveScope === 'all'
+          ? { rootPaths: targetRoots, query: q, caseSensitive }
+          : { rootPath: targetRoots[0], query: q, caseSensitive };
+      const response = await invoke<SearchResult>('fs.searchContent', payload, 120000);
       if (sequence !== requestSequence.current) return;
       setResults(response);
       setSearchedQuery(q);
+      setSearchedCaseSensitive(caseSensitive);
+      setSearchedScope(effectiveScope);
     } catch (err) {
       if (sequence === requestSequence.current) setError(errorMessage(err));
     } finally {
@@ -636,24 +948,26 @@ function SearchPanel() {
 
   async function openHit(hit: SearchHit) {
     await openFile(hit.path, {
-      rootPath: root ?? undefined,
+      rootPath: hit.rootPath ?? root ?? undefined,
       line: hit.line,
       column: hit.column,
       query: searchedQuery || query.trim(),
     });
   }
 
-  if (!root) {
+  if (roots.length === 0) {
     return (
       <div className="sidebar-empty">
         <div className="sidebar-empty-icon">
           <Search size={26} />
         </div>
         <strong>全文搜索</strong>
-        <p>请先添加一个根目录，再在当前工作区中搜索。</p>
+        <p>请先添加一个根目录，再在工作区中搜索文档内容。</p>
       </div>
     );
   }
+
+  const showRootBadge = searchedScope === 'all' && roots.length > 1;
 
   return (
     <div className="search-panel">
@@ -671,7 +985,11 @@ function SearchPanel() {
             type="text"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="在当前根目录中搜索…"
+            placeholder={
+              effectiveScope === 'all'
+                ? `在全部 ${roots.length} 个根目录中搜索…`
+                : '在当前根目录中搜索…'
+            }
             spellCheck={false}
             autoComplete="off"
             aria-label="全文搜索关键词"
@@ -682,6 +1000,26 @@ function SearchPanel() {
             </button>
           )}
         </div>
+        {roots.length > 1 && (
+          <div className="segmented search-scope-switch" role="group" aria-label="搜索范围">
+            <button
+              type="button"
+              className={effectiveScope === 'current' ? 'active' : ''}
+              onClick={() => handleScopeChange('current')}
+              title={root ? `仅搜索当前根目录：${root}` : '仅搜索当前根目录'}
+            >
+              当前目录
+            </button>
+            <button
+              type="button"
+              className={effectiveScope === 'all' ? 'active' : ''}
+              onClick={() => handleScopeChange('all')}
+              title={`搜索全部 ${roots.length} 个已导入根目录`}
+            >
+              全部目录 ({roots.length})
+            </button>
+          </div>
+        )}
         <div className="search-options-row">
           <label className="checkbox-row">
             <input
@@ -706,7 +1044,11 @@ function SearchPanel() {
         ) : loading ? (
           <div className="sidebar-message">
             <LoaderCircle size={18} className="spin" />
-            <span>正在搜索当前根目录…</span>
+            <span>
+              {effectiveScope === 'all'
+                ? `正在搜索全部 ${roots.length} 个根目录…`
+                : '正在搜索当前根目录…'}
+            </span>
           </div>
         ) : results ? (
           <>
@@ -731,11 +1073,16 @@ function SearchPanel() {
                     >
                       <div className="search-hit-header">
                         <FileText size={14} />
+                        {showRootBadge && hit.rootPath && (
+                          <span className="search-hit-root" title={hit.rootPath}>
+                            {basename(hit.rootPath)}
+                          </span>
+                        )}
                         <span className="search-hit-path">{hit.relativePath}</span>
                         <span className="search-hit-line">:{hit.line}</span>
                       </div>
                       <div className="search-hit-snippet">
-                        {highlightSnippet(hit.lineText, searchedQuery)}
+                        {highlightSnippet(hit.lineText, searchedQuery, searchedCaseSensitive)}
                       </div>
                     </button>
                   </li>
@@ -748,6 +1095,7 @@ function SearchPanel() {
             <strong>搜索 Markdown 与文本内容</strong>
             <p>按 Enter 或点击「搜索」。支持中文、忽略大小写，自动跳过超过 5MB 的文件。</p>
             <p>点击结果可跳转到对应位置，并保留文件编码与原始文本。</p>
+            <p>阅读文档时按 Ctrl+F 可在当前文档内高亮查找并上下跳转。</p>
           </div>
         )}
       </div>
@@ -755,13 +1103,20 @@ function SearchPanel() {
   );
 }
 
-function SidebarTools({ onRequestRemoveRoot }: { onRequestRemoveRoot?: (root: string) => void }) {
+function SidebarTools({
+  onRequestRemoveRoot,
+  onRequestRemoveAllRoots,
+}: {
+  onRequestRemoveRoot?: (root: string) => void;
+  onRequestRemoveAllRoots?: () => void;
+}) {
   const roots = useAppStore((state) => state.roots);
   const currentRoot = useAppStore((state) => state.currentRoot);
   const activeTab = useAppStore(selectActiveTab);
   const switchRoot = useAppStore((state) => state.switchRoot);
   const pickAndAddRoot = useAppStore((state) => state.pickAndAddRoot);
   const removeRoot = useAppStore((state) => state.removeRoot);
+  const removeAllRoots = useAppStore((state) => state.removeAllRoots);
   const setSidebarTab = useAppStore((state) => state.setSidebarTab);
   const showToast = useAppStore((state) => state.showToast);
   const [rootMenu, setRootMenu] = useState<{ x: number; y: number } | null>(null);
@@ -895,7 +1250,7 @@ function SidebarTools({ onRequestRemoveRoot }: { onRequestRemoveRoot?: (root: st
     const rect = event.currentTarget.getBoundingClientRect();
     const width = 236;
     const margin = 8;
-    const estimatedHeight = Math.min(window.innerHeight - margin * 2, 300);
+    const estimatedHeight = Math.min(window.innerHeight - margin * 2, 346);
     const x = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
     let y = rect.bottom + 6;
     if (y + estimatedHeight > window.innerHeight - margin) {
@@ -956,7 +1311,7 @@ function SidebarTools({ onRequestRemoveRoot }: { onRequestRemoveRoot?: (root: st
             fileMenu ? ' active' : ''
           }`}
           onClick={openFileMenu}
-          title="文件操作：新建 / 重命名 / 复制路径 / 移入回收站"
+          title="文件操作：新建 / 重命名 / 复制路径 / 移除文件夹 / 移入回收站"
           aria-label="文件操作"
           aria-haspopup="menu"
           aria-expanded={Boolean(fileMenu)}
@@ -979,7 +1334,7 @@ function SidebarTools({ onRequestRemoveRoot }: { onRequestRemoveRoot?: (root: st
           </div>
           <div className="root-menu-list">
             {roots.map((root) => {
-              const current = root === currentRoot;
+              const current = Boolean(currentRoot && pathKey(root) === pathKey(currentRoot));
               const name = basename(root);
               return (
                 <div key={root} className={`root-menu-row${current ? ' selected' : ''}`}>
@@ -1005,8 +1360,8 @@ function SidebarTools({ onRequestRemoveRoot }: { onRequestRemoveRoot?: (root: st
                   <button
                     type="button"
                     className="root-menu-remove"
-                    title={`移除根目录 ${name}`}
-                    aria-label={`移除根目录 ${name}`}
+                    title={`移除“${name}”（不删除本地文件）`}
+                    aria-label={`移除“${name}”（不删除本地文件）`}
                     onClick={() => {
                       setRootMenu(null);
                       if (onRequestRemoveRoot) onRequestRemoveRoot(root);
@@ -1021,18 +1376,36 @@ function SidebarTools({ onRequestRemoveRoot }: { onRequestRemoveRoot?: (root: st
             {roots.length === 0 && <div className="root-menu-empty">尚未添加根目录</div>}
           </div>
           <div className="root-menu-separator" />
-          <button
-            type="button"
-            role="menuitem"
-            className="root-menu-add"
-            onClick={() => {
-              setRootMenu(null);
-              void pickAndAddRoot();
-            }}
-          >
-            <FolderPlus size={15} />
-            <span>添加根目录…</span>
-          </button>
+          <div className="root-menu-actions">
+            <button
+              type="button"
+              role="menuitem"
+              className="root-menu-add"
+              onClick={() => {
+                setRootMenu(null);
+                void pickAndAddRoot();
+              }}
+            >
+              <FolderPlus size={15} />
+              <span>添加根目录…</span>
+            </button>
+            {roots.length > 1 && (
+              <button
+                type="button"
+                role="menuitem"
+                className="root-menu-clear"
+                title="移除全部已导入文件夹（不删除本地文件）"
+                onClick={() => {
+                  setRootMenu(null);
+                  if (onRequestRemoveAllRoots) onRequestRemoveAllRoots();
+                  else void removeAllRoots();
+                }}
+              >
+                <FolderMinus size={15} />
+                <span>移除全部…</span>
+              </button>
+            )}
+          </div>
         </div>,
         document.body,
       )}
@@ -1122,6 +1495,21 @@ function SidebarTools({ onRequestRemoveRoot }: { onRequestRemoveRoot?: (root: st
           <button
             type="button"
             role="menuitem"
+            disabled={!currentRoot}
+            title="仅从已导入列表移除，不删除本地磁盘文件"
+            onClick={() => {
+              if (!currentRoot) return;
+              setFileMenu(null);
+              if (onRequestRemoveRoot) onRequestRemoveRoot(currentRoot);
+              else void removeRoot(currentRoot);
+            }}
+          >
+            <FolderMinus size={15} /> 移除当前文件夹
+          </button>
+          <div className="context-menu-separator" />
+          <button
+            type="button"
+            role="menuitem"
             className="danger"
             disabled={!activeTab}
             onClick={() => {
@@ -1144,14 +1532,21 @@ export interface SidebarProps {
   header?: ReactNode;
   floating?: boolean;
   onRequestRemoveRoot?: (root: string) => void;
+  onRequestRemoveAllRoots?: () => void;
 }
 
-export function Sidebar({ header, floating, onRequestRemoveRoot }: SidebarProps) {
+export function Sidebar({
+  header,
+  floating,
+  onRequestRemoveRoot,
+  onRequestRemoveAllRoots,
+}: SidebarProps) {
   const sidebarTab = useAppStore((state) => state.sidebarTab);
   const setSidebarTab = useAppStore((state) => state.setSidebarTab);
   const currentRoot = useAppStore((state) => state.currentRoot);
   const activeTab = useAppStore(selectActiveTab);
   const bumpTree = useAppStore((state) => state.bumpTree);
+  const removeRoot = useAppStore((state) => state.removeRoot);
 
   const defaultDir = useMemo(() => {
     if (!currentRoot) return null;
@@ -1174,7 +1569,10 @@ export function Sidebar({ header, floating, onRequestRemoveRoot }: SidebarProps)
   return (
     <aside className={`sidebar wb-sidebar${floating ? ' wb-panel-floating-content' : ''}`}>
       {header}
-      <SidebarTools onRequestRemoveRoot={onRequestRemoveRoot} />
+      <SidebarTools
+        onRequestRemoveRoot={onRequestRemoveRoot}
+        onRequestRemoveAllRoots={onRequestRemoveAllRoots}
+      />
       <div className="wb-sidebar-tabs-row">
         <div className="sidebar-tabs" role="tablist" aria-label="侧栏视图">
           <SidebarTabButton
@@ -1222,6 +1620,20 @@ export function Sidebar({ header, floating, onRequestRemoveRoot }: SidebarProps)
             onClick={bumpTree}
           >
             <RefreshCw size={15} />
+          </button>
+          <button
+            type="button"
+            className="icon-button danger-hover"
+            title="移除当前已导入文件夹（不删除本地文件）"
+            aria-label="移除当前文件夹"
+            disabled={!currentRoot}
+            onClick={() => {
+              if (!currentRoot) return;
+              if (onRequestRemoveRoot) onRequestRemoveRoot(currentRoot);
+              else void removeRoot(currentRoot);
+            }}
+          >
+            <FolderMinus size={15} />
           </button>
         </div>
       </div>

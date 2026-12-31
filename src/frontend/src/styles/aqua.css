@@ -151,6 +151,7 @@ html[data-style][data-glass='on'] .mermaid-modal,
 html[data-style][data-glass='on'] .context-menu,
 html[data-style][data-glass='on'] .root-switcher-menu,
 html[data-style][data-glass='on'] .update-banner,
+html[data-style][data-glass='on'] .doc-find-bar,
 html[data-style][data-glass='on'] .toast,
 html[data-style][data-glass='on'] .welcome-tips {
   backdrop-filter: blur(var(--aqua-blur, 20px)) saturate(140%);
@@ -164,6 +165,7 @@ html[data-style] .modal-card,
 html[data-style] .mermaid-modal,
 html[data-style] .settings-popover,
 html[data-style] .update-banner,
+html[data-style] .doc-find-bar,
 html[data-style] .toast {
   backdrop-filter: blur(var(--aqua-popup-blur, 20px)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--aqua-popup-blur, 20px)) saturate(140%);
@@ -189,6 +191,7 @@ html[data-style='aqua'] .settings-glass-card {
 
 html[data-style='aqua'] .modal-card,
 html[data-style='aqua'] .quick-open,
+html[data-style='aqua'] .doc-find-bar,
 html[data-style='aqua'] .mermaid-modal {
   box-shadow: var(--aqua-rim), var(--popup-shadow);
 }

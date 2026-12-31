@@ -462,7 +462,10 @@ body.wb-dragging {
 .wb-sidebar-tabs-row {
   display: flex;
   align-items: center;
-  gap: 3px;
+  /* On a very narrow sidebar the quick-action icons move onto a second row
+     instead of crushing the 文件树 / 全文搜索 labels. */
+  flex-wrap: wrap;
+  gap: 2px 3px;
   padding: 0 8px 0 5px;
   flex: none;
   min-width: 0;
@@ -470,7 +473,7 @@ body.wb-dragging {
 
 .wb-sidebar-tabs-row .sidebar-tabs {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 118px;
   padding: 5px 2px 5px 5px;
 }
 
@@ -487,12 +490,18 @@ body.wb-dragging {
   align-items: center;
   gap: 1px;
   flex: none;
+  margin-left: auto;
 }
 
 .wb-sidebar-quick-actions .icon-button {
   width: 25px !important;
   height: 27px !important;
   border-radius: 8px;
+}
+
+.wb-sidebar-quick-actions .icon-button.danger-hover:hover:not(:disabled) {
+  background: var(--pl-danger-bg);
+  color: var(--pl-danger);
 }
 
 .wb-sidebar > .sidebar-body {
@@ -746,9 +755,37 @@ body.wb-dragging {
 
 .wb-tab-strip .tab {
   height: 32px;
-  min-width: 0;
+  /* Keep the file name readable; extra tabs scroll inside the strip instead of
+     collapsing into icon-only slivers. */
+  min-width: 96px;
   max-width: 190px;
   flex: 0 1 auto;
+}
+
+/* Quick "close all tabs in current root" button, aligned with quick-open. */
+.wb-close-all-tabs {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--control-border);
+  border-radius: 9px;
+  background: var(--input-fill);
+  color: var(--pl-text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--pl-dur-nav) var(--pl-ease),
+    color var(--pl-dur-nav) var(--pl-ease),
+    border-color var(--pl-dur-nav) var(--pl-ease);
+}
+
+.wb-close-all-tabs:hover {
+  background: var(--hover-fill);
+  border-color: color-mix(in srgb, var(--pl-blue) 42%, var(--control-border));
+  color: var(--pl-blue);
 }
 
 .wb-quick-open {

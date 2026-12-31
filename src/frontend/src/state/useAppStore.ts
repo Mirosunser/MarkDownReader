@@ -6,6 +6,8 @@ import type {
   DiffOverride,
   Encoding,
   FileNode,
+  FileSortBy,
+  FileSortOrder,
   FsChangedPayload,
   Heading,
   InitialPath,
@@ -108,6 +110,8 @@ export interface AppStore {
   workbenchLayout: WorkbenchLayoutState;
   fontSize: number;
   onlyMarkdown: boolean;
+  fileSortBy: FileSortBy;
+  fileSortOrder: FileSortOrder;
   scrollByFile: Record<string, number>;
   headings: Heading[];
   pendingAnchor: { tabId: string; anchor: string; nonce: number } | null;
@@ -117,6 +121,9 @@ export interface AppStore {
   quickOpenOpen: boolean;
   sidebarTab: SidebarTab;
   searchFocusNonce: number;
+  docFindOpen: boolean;
+  docFindFocusNonce: number;
+  cmSearchNonce: number;
   treeVersion: number;
   exporting: boolean;
   toasts: ToastMessage[];
@@ -124,11 +131,13 @@ export interface AppStore {
   init: () => Promise<void>;
   openFile: (path: string, options?: OpenFileOptions) => Promise<Tab | null>;
   closeTab: (id: string) => void;
+  closeTabs: (ids: string[]) => void;
   setActiveTab: (id: string) => void;
   switchRoot: (root: string) => Promise<void>;
   addRoot: (path: string, activate?: boolean) => Promise<boolean>;
   pickAndAddRoot: () => Promise<void>;
   removeRoot: (root: string) => Promise<void>;
+  removeAllRoots: () => Promise<void>;
   setTabContent: (id: string, content: string) => void;
   saveTab: (id?: string) => Promise<boolean>;
   refreshTabFromDisk: (id: string) => Promise<void>;
@@ -155,6 +164,8 @@ export interface AppStore {
   importWallpaper: (kind: 'image' | 'video') => Promise<void>;
   deleteWallpaper: (id: string) => Promise<void>;
   setOnlyMarkdown: (onlyMarkdown: boolean) => void;
+  setFileSortBy: (sortBy: FileSortBy) => void;
+  setFileSortOrder: (sortOrder: FileSortOrder) => void;
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
   setSidebarWidth: (width: number) => void;
@@ -171,6 +182,8 @@ export interface AppStore {
   setQuickOpenOpen: (open: boolean) => void;
   setSidebarTab: (tab: SidebarTab) => void;
   requestSearchFocus: () => void;
+  requestDocFind: (preferCodeMirror?: boolean) => void;
+  closeDocFind: () => void;
   bumpTree: () => void;
   setExporting: (exporting: boolean) => void;
   showToast: (message: string, type?: ToastMessage['type']) => void;
@@ -235,6 +248,14 @@ function isTheme(value: unknown): value is Theme {
 
 function isViewMode(value: unknown): value is ViewMode {
   return value === 'reader' || value === 'split' || value === 'source' || value === 'mindmap';
+}
+
+function isFileSortBy(value: unknown): value is FileSortBy {
+  return value === 'name' || value === 'mtime' || value === 'type';
+}
+
+function isFileSortOrder(value: unknown): value is FileSortOrder {
+  return value === 'asc' || value === 'desc';
 }
 
 function makeTab(rootPath: string, data: ReadFileResult, id?: string): Tab {
@@ -310,6 +331,8 @@ function buildPersisted(state: AppStore): PersistedStateV1 {
     workbenchLayout: state.workbenchLayout,
     fontSize: state.fontSize,
     onlyMarkdown: state.onlyMarkdown,
+    fileSortBy: state.fileSortBy,
+    fileSortOrder: state.fileSortOrder,
     scrollByFile: state.scrollByFile,
   };
 }
@@ -435,6 +458,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   workbenchLayout: defaultWorkbenchLayout(),
   fontSize: DEFAULT_FONT_SIZE,
   onlyMarkdown: true,
+  fileSortBy: 'name',
+  fileSortOrder: 'asc',
   scrollByFile: {},
   headings: [],
   pendingAnchor: null,
@@ -444,6 +469,9 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   quickOpenOpen: false,
   sidebarTab: 'files',
   searchFocusNonce: 0,
+  docFindOpen: false,
+  docFindFocusNonce: 0,
+  cmSearchNonce: 0,
   treeVersion: 0,
   exporting: false,
   toasts: [],
@@ -577,6 +605,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         outlineOpen: panelVisibleInLayout(workbenchLayout, 'outline'),
         fontSize,
         onlyMarkdown: typeof raw.onlyMarkdown === 'boolean' ? raw.onlyMarkdown : true,
+        fileSortBy: isFileSortBy(raw.fileSortBy) ? raw.fileSortBy : 'name',
+        fileSortOrder: isFileSortOrder(raw.fileSortOrder) ? raw.fileSortOrder : 'asc',
         scrollByFile,
       });
 
@@ -764,6 +794,63 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     });
   },
 
+  closeTabs(ids) {
+    if (ids.length === 0) return;
+    const state = get();
+    const idSet = new Set(ids);
+    const closing = state.tabs.filter((tab) => idSet.has(tab.id));
+    if (closing.length === 0) return;
+
+    // Remove every target tab in one update (and therefore one persistence pass).
+    const remaining = state.tabs.filter((tab) => !idSet.has(tab.id));
+    const activeMap = { ...state.activeTabByRoot };
+
+    // Only roots whose currently active tab is being closed need a new active tab.
+    const affectedRootKeys = new Set<string>();
+    for (const tab of closing) {
+      const rootKey = pathKey(tab.rootPath);
+      if (activeMap[rootKey] === tab.id) affectedRootKeys.add(rootKey);
+    }
+    for (const rootKey of affectedRootKeys) {
+      const activeId = activeMap[rootKey];
+      const siblings = state.tabs.filter((tab) => pathKey(tab.rootPath) === rootKey);
+      const activeIndex = siblings.findIndex((tab) => tab.id === activeId);
+      if (activeIndex < 0) {
+        delete activeMap[rootKey];
+        continue;
+      }
+      // Prefer the nearest still-open tab to the right of the old position;
+      // fall back to the last still-open tab on its left.
+      let next: Tab | undefined;
+      for (let i = activeIndex + 1; i < siblings.length; i += 1) {
+        if (!idSet.has(siblings[i].id)) {
+          next = siblings[i];
+          break;
+        }
+      }
+      if (!next) {
+        for (let i = activeIndex - 1; i >= 0; i -= 1) {
+          if (!idSet.has(siblings[i].id)) {
+            next = siblings[i];
+            break;
+          }
+        }
+      }
+      if (next) activeMap[rootKey] = next.id;
+      else delete activeMap[rootKey];
+    }
+
+    const currentActive = selectActiveTab(state);
+    const activeClosed = Boolean(currentActive && idSet.has(currentActive.id));
+    set({
+      tabs: remaining,
+      activeTabByRoot: activeMap,
+      headings: activeClosed ? [] : state.headings,
+      diffOpen: activeClosed ? false : state.diffOpen,
+      diffOverride: activeClosed ? null : state.diffOverride,
+    });
+  },
+
   setActiveTab(id) {
     const state = get();
     const tab = state.tabs.find((item) => item.id === id);
@@ -841,6 +928,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     const normalized = normalizePath(root);
     const key = pathKey(normalized);
     const state = get();
+    // Idempotent: ignore a root that is not in the imported list (e.g. duplicate clicks).
+    if (!state.roots.some((item) => pathKey(item) === key)) return;
     const remainingTabs = state.tabs.filter((tab) => pathKey(tab.rootPath) !== key);
     const removedTabs = state.tabs.filter((tab) => pathKey(tab.rootPath) === key);
     const remainingRoots = state.roots.filter((item) => pathKey(item) !== key);
@@ -869,6 +958,13 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       diffOpen: rootWasCurrent ? false : state.diffOpen,
       diffOverride: rootWasCurrent ? null : state.diffOverride,
     });
+    if (rootWasCurrent && currentRoot) {
+      const after = get();
+      const activeId = after.activeTabByRoot[pathKey(currentRoot)];
+      if (activeId && after.tabs.some((tab) => tab.id === activeId)) {
+        void get().reconcileActiveTab();
+      }
+    }
     try {
       await invoke('workspace.setRoots', { roots: remainingRoots });
       if (currentRoot) await invoke('watcher.watchRoot', { rootPath: currentRoot });
@@ -876,6 +972,30 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     } catch (error) {
       console.warn('removeRoot backend sync failed', error);
     }
+    pushToast(`已移出文件夹“${basename(normalized)}”（本地文件未删除）`, 'info');
+  },
+
+  async removeAllRoots() {
+    const state = get();
+    if (state.roots.length === 0) return;
+    const count = state.roots.length;
+    set({
+      roots: [],
+      currentRoot: null,
+      tabs: [],
+      activeTabByRoot: {},
+      scrollByFile: {},
+      headings: [],
+      diffOpen: false,
+      diffOverride: null,
+    });
+    try {
+      await invoke('workspace.setRoots', { roots: [] });
+      await invoke('watcher.stop');
+    } catch (error) {
+      console.warn('removeAllRoots backend sync failed', error);
+    }
+    pushToast(`已移出全部 ${count} 个文件夹（本地文件未删除）`, 'info');
   },
 
   setTabContent(id, content) {
@@ -1205,6 +1325,16 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     set((state) => ({ treeVersion: state.treeVersion + 1 }));
   },
 
+  setFileSortBy(sortBy) {
+    if (get().fileSortBy === sortBy) return;
+    set({ fileSortBy: sortBy });
+  },
+
+  setFileSortOrder(sortOrder) {
+    if (get().fileSortOrder === sortOrder) return;
+    set({ fileSortOrder: sortOrder });
+  },
+
   toggleSidebar() {
     get().setSidebarOpen(!get().sidebarOpen);
   },
@@ -1333,6 +1463,34 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       sidebarTab: 'search',
       searchFocusNonce: state.searchFocusNonce + 1,
     }));
+  },
+
+  requestDocFind(preferCodeMirror = false) {
+    const state = get();
+    if (!selectActiveTab(state)) {
+      pushToast('没有打开的文件', 'info');
+      return;
+    }
+    const useCodeMirror =
+      !state.diffOpen &&
+      (state.viewMode === 'source' ||
+        (preferCodeMirror && state.viewMode === 'split' && state.splitLayout === 'continuous'));
+    if (useCodeMirror) {
+      set((current) => ({
+        docFindOpen: false,
+        cmSearchNonce: current.cmSearchNonce + 1,
+      }));
+      return;
+    }
+    set((current) => ({
+      docFindOpen: true,
+      docFindFocusNonce: current.docFindFocusNonce + 1,
+    }));
+  },
+
+  closeDocFind() {
+    if (!get().docFindOpen) return;
+    set({ docFindOpen: false });
   },
 
   bumpTree() {

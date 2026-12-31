@@ -98,14 +98,35 @@ function App() {
     if (tab) requestCloseTab(tab);
   }, [requestCloseTab]);
 
+  const requestCloseTabs = useCallback((targets: Tab[], actionLabel?: string) => {
+    if (targets.length === 0) return;
+    const dirtyTabs = targets.filter(isTabDirty);
+    if (dirtyTabs.length === 0) {
+      // Nothing unsaved: close the whole batch in one store update, no prompt.
+      useAppStore.getState().closeTabs(targets.map((tab) => tab.id));
+      return;
+    }
+    const names = dirtyTabs.slice(0, 3).map((tab) => tab.name).join('、');
+    setConfirm({
+      title: actionLabel ?? '有未保存的修改',
+      message: `将关闭总计 ${targets.length} 个标签，其中 ${dirtyTabs.length} 个包含未保存的修改（${names}${dirtyTabs.length > 3 ? ' 等' : ''}）。关闭后这些修改将丢失。`,
+      confirmLabel: '放弃修改并关闭',
+      danger: true,
+      onConfirm: () => {
+        useAppStore.getState().closeTabs(targets.map((tab) => tab.id));
+        setConfirm(null);
+      },
+    });
+  }, []);
+
   const requestRemoveRoot = useCallback((root: string) => {
     const state = useAppStore.getState();
     const dirtyTabs = tabsForRoot(state.tabs, root).filter(isTabDirty);
     if (dirtyTabs.length > 0) {
       const names = dirtyTabs.slice(0, 3).map((tab) => tab.name).join('、');
       setConfirm({
-        title: '移除根目录',
-        message: `根目录“${basename(root)}”下有 ${dirtyTabs.length} 个未保存的标签（${names}${dirtyTabs.length > 3 ? ' 等' : ''}）。移除后这些标签会被关闭，未保存的修改将丢失。`,
+        title: '移除已导入文件夹',
+        message: `根目录“${basename(root)}”下有 ${dirtyTabs.length} 个未保存的标签（${names}${dirtyTabs.length > 3 ? ' 等' : ''}）。仅从软件列表移除，不会删除本地磁盘文件，但未保存的修改将丢失。`,
         confirmLabel: '放弃修改并移除',
         danger: true,
         onConfirm: async () => {
@@ -116,6 +137,35 @@ function App() {
     } else {
       void state.removeRoot(root);
     }
+  }, []);
+
+  const requestRemoveAllRoots = useCallback(() => {
+    const state = useAppStore.getState();
+    if (state.roots.length === 0) return;
+    const dirtyTabs = state.tabs.filter(isTabDirty);
+    if (dirtyTabs.length > 0) {
+      const names = dirtyTabs.slice(0, 3).map((tab) => tab.name).join('、');
+      setConfirm({
+        title: '移除全部已导入文件夹',
+        message: `将移除全部 ${state.roots.length} 个已导入文件夹并关闭其 ${state.tabs.length} 个标签，其中 ${dirtyTabs.length} 个标签包含未保存的修改（${names}${dirtyTabs.length > 3 ? ' 等' : ''}）。仅从软件列表移除，不会删除本地磁盘文件，但未保存的修改将丢失。`,
+        confirmLabel: '放弃修改并全部移除',
+        danger: true,
+        onConfirm: async () => {
+          await useAppStore.getState().removeAllRoots();
+          setConfirm(null);
+        },
+      });
+      return;
+    }
+    setConfirm({
+      title: '移除全部已导入文件夹',
+      message: `将从软件列表移出全部 ${state.roots.length} 个已导入文件夹并关闭其标签（不会删除本地磁盘文件）。`,
+      confirmLabel: '全部移除',
+      onConfirm: async () => {
+        await useAppStore.getState().removeAllRoots();
+        setConfirm(null);
+      },
+    });
   }, []);
 
   const exportPdf = useCallback(async () => {
@@ -280,6 +330,14 @@ function App() {
         state.requestSearchFocus();
         return;
       }
+      if (key === 'f' && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        const target = event.target as Element | null;
+        const focusInCm = Boolean(target?.closest?.('.cm-editor'));
+        state.requestDocFind(focusInCm);
+        return;
+      }
       if (key === 'p' && !event.shiftKey) {
         event.preventDefault();
         event.stopPropagation();
@@ -423,7 +481,9 @@ function App() {
       <WindowTitleBar />
       <WorkbenchLayout
         onRequestCloseTab={requestCloseTab}
+        onRequestCloseTabs={requestCloseTabs}
         onRequestRemoveRoot={requestRemoveRoot}
+        onRequestRemoveAllRoots={requestRemoveAllRoots}
         onExportPdf={() => void exportPdf()}
         onNewMindMap={() => setNewMindMapOpen(true)}
       />

@@ -112,6 +112,7 @@ export function EditorView() {
   const clearPendingAnchor = useAppStore((state) => state.clearPendingAnchor);
   const revealRequest = useAppStore((state) => state.revealRequest);
   const clearRevealRequest = useAppStore((state) => state.clearRevealRequest);
+  const cmSearchNonce = useAppStore((state) => state.cmSearchNonce);
 
   const isParallelSplit = viewMode === 'split' && splitLayout === 'parallel';
 
@@ -171,6 +172,14 @@ export function EditorView() {
       if (editorViewRef.current === view) editorViewRef.current = null;
     };
   }, [tab?.id, theme, isParallelSplit]);
+
+  // Open CodeMirror's native search & replace panel when triggered from Ctrl+F or toolbar.
+  useEffect(() => {
+    if (cmSearchNonce <= 0 || isParallelSplit) return;
+    const view = editorViewRef.current;
+    if (!view) return;
+    openSearchPanel(view);
+  }, [cmSearchNonce, isParallelSplit]);
 
   // Keep CodeMirror in sync with external reloads / accepted disk versions.
   useEffect(() => {
