@@ -50,9 +50,10 @@ import type {
   MindMapExportFormat,
   MindMapSubLayout,
   OutlineDoc,
+  OutlineNode,
 } from '../outliner/types';
 import { isTabDirty, selectActiveTab, useAppStore } from '../state/useAppStore';
-import { dirname } from '../utils/path';
+import { dirname, pathKey } from '../utils/path';
 import { ConfirmDialog } from './Modal';
 import { MindMapCanvas } from './MindMapCanvas';
 import { NewMindMapModal } from './NewMindMapModal';
@@ -92,6 +93,57 @@ function loadStoredBool(key: string, fallback: boolean): boolean {
   return fallback;
 }
 
+function nodeContains(root: OutlineNode, targetId: string): boolean {
+  if (root.id === targetId) return true;
+  return root.children.some((child) => nodeContains(child, targetId));
+}
+
+function findRevealNode(
+  root: OutlineNode,
+  line0: number,
+  query: string,
+  caseSensitive: boolean,
+): OutlineNode | null {
+  const covers: Array<{ node: OutlineNode; depth: number; span: number }> = [];
+  const walkCover = (node: OutlineNode, depth: number) => {
+    if (node.srcStart !== undefined) {
+      const start = node.srcStart;
+      const end = Math.max(node.srcEnd ?? start + 1, start + 1);
+      if (line0 >= start && line0 < end) {
+        covers.push({ node, depth, span: end - start });
+      }
+    }
+    for (const child of node.children) walkCover(child, depth + 1);
+  };
+  walkCover(root, 0);
+  if (covers.length > 0) {
+    covers.sort((a, b) => a.span - b.span || b.depth - a.depth);
+    return covers[0].node;
+  }
+  if (!query) return null;
+
+  const needle = caseSensitive ? query : query.toLowerCase();
+  const textMatches: Array<{ node: OutlineNode; depth: number; distance: number }> = [];
+  const walkText = (node: OutlineNode, depth: number) => {
+    const fields = [node.text, node.note, node.rawMarkdown].filter(
+      (value): value is string => Boolean(value),
+    );
+    const matched = fields.some((field) =>
+      (caseSensitive ? field : field.toLowerCase()).includes(needle),
+    );
+    if (matched) {
+      const distance =
+        node.srcStart !== undefined ? Math.abs(node.srcStart - line0) : Number.MAX_SAFE_INTEGER;
+      textMatches.push({ node, depth, distance });
+    }
+    for (const child of node.children) walkText(child, depth + 1);
+  };
+  walkText(root, 0);
+  if (textMatches.length === 0) return null;
+  textMatches.sort((a, b) => a.distance - b.distance || b.depth - a.depth);
+  return textMatches[0].node;
+}
+
 const EXPORT_OPTIONS: Array<{
   format: MindMapExportFormat;
   label: string;
@@ -113,6 +165,8 @@ export default function MindMapOutlinerView() {
   const theme = useAppStore((state) => state.theme);
   const setTabContent = useAppStore((state) => state.setTabContent);
   const showToast = useAppStore((state) => state.showToast);
+  const revealRequest = useAppStore((state) => state.revealRequest);
+  const clearRevealRequest = useAppStore((state) => state.clearRevealRequest);
 
   const [subLayout, setSubLayout] = useState<MindMapSubLayout>(() =>
     loadStored(SUB_LAYOUT_KEY, ['dual', 'outline', 'map'] as const, 'dual'),
@@ -210,6 +264,90 @@ export default function MindMapOutlinerView() {
       setActiveNodeId((prev) => (findNode(parsed.root, prev) ? prev : 'root'));
     }
   }, [tab?.id, tab?.content, tab?.name]);
+
+  // Full-text search hit from the sidebar: select/expand the most specific outline node covering
+  // the target source line (or matching the query), reset zoom when needed, and focus it.
+  useEffect(() => {
+    if (!revealRequest || !tab || pathKey(revealRequest.path) !== pathKey(tab.path)) return;
+    let cancelled = false;
+    let retryFrame = 0;
+    let attempts = 0;
+    const applyReveal = () => {
+      if (cancelled) return;
+      const currentTab = useAppStore.getState().tabs.find((item) => item.id === tab.id);
+      const synced =
+        lastTabIdRef.current === tab.id &&
+        Boolean(currentTab) &&
+        lastEmittedContentRef.current === currentTab!.content;
+      if (!synced && attempts < 8) {
+        attempts += 1;
+        retryFrame = requestAnimationFrame(applyReveal);
+        return;
+      }
+      const root = docRef.current.root;
+      const line0 = Math.max(0, (revealRequest.line ?? 1) - 1);
+      const target = findRevealNode(
+        root,
+        line0,
+        revealRequest.query ?? '',
+        Boolean(revealRequest.caseSensitive),
+      );
+      if (!target) {
+        clearRevealRequest(revealRequest.nonce);
+        return;
+      }
+
+      const currentZoom = findNode(root, zoomNodeId);
+      if (!currentZoom || !nodeContains(currentZoom, target.id)) {
+        setZoomNodeId('root');
+      }
+      const ancestors = getAncestorIds(root, target.id);
+      setCollapsedIds((previous) => {
+        let changed = false;
+        const next = new Set(previous);
+        for (const id of ancestors) {
+          if (next.delete(id)) changed = true;
+        }
+        return changed ? next : previous;
+      });
+      if (target.kind === 'raw' && !showRaw) setShowRaw(true);
+      setActiveNodeId(target.id);
+      setFitNonce((value) => value + 1);
+      const focusTarget: FocusSource = subLayout === 'map' ? 'canvas' : 'outliner';
+      setFocusRequest((previous) => ({ nonce: previous.nonce + 1, target: focusTarget }));
+      clearRevealRequest(revealRequest.nonce);
+
+      // Two frames let the selection/zoom/layout state commit before centering the node.
+      retryFrame = requestAnimationFrame(() => {
+        if (cancelled) return;
+        retryFrame = requestAnimationFrame(() => {
+          if (cancelled) return;
+          if (focusTarget === 'outliner') {
+            const row = Array.from(
+              document.querySelectorAll<HTMLElement>('.outliner-row'),
+            ).find((element) => element.dataset.nodeId === target.id);
+            row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            const input = row?.querySelector<HTMLTextAreaElement>('textarea');
+            input?.focus({ preventScroll: true });
+          } else {
+            const wrap = document.querySelector<HTMLElement>('.mm-canvas-wrap');
+            wrap?.focus({ preventScroll: true });
+            const selected = document.querySelector<HTMLElement>('.mm-node.selected');
+            selected?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+          }
+        });
+      });
+    };
+
+    // Let the tab-content sync effect commit the matching parse before reading docRef.
+    retryFrame = requestAnimationFrame(() => {
+      retryFrame = requestAnimationFrame(applyReveal);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(retryFrame);
+    };
+  }, [revealRequest, tab?.id, tab?.path, tab?.content, clearRevealRequest]);
 
   // Persist layout preferences
   useEffect(() => {

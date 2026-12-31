@@ -4,6 +4,7 @@ import { MarkdownContent, type EditableBlockRequest } from './MarkdownContent';
 import { useMarkdownLinks } from './useMarkdownLinks';
 import { isTabLoaded, selectActiveTab, useAppStore } from '../state/useAppStore';
 import { copyText } from '../utils/clipboard';
+import { clearSearchRevealHighlight, revealHitInReader } from '../utils/revealHit';
 import { pathKey, relativePath } from '../utils/path';
 import { scrollToAnchorIn } from '../utils/dom';
 import { getLineSlice, replaceLineSlice, toggleTaskCheckboxAt } from '../utils/sourceBlocks';
@@ -37,36 +38,6 @@ interface EditingBlockState {
   width: number;
   minHeight: number;
   element: HTMLElement;
-}
-
-function revealQueryIn(container: HTMLElement, query: string): boolean {
-  const needle = query.toLowerCase();
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-  let node = walker.nextNode();
-  while (node) {
-    const parent = (node as Text).parentElement;
-    if (parent && !parent.closest('.mermaid-source, .mermaid-error, .frontmatter-raw, script, style')) {
-      const text = node.nodeValue ?? '';
-      const index = text.toLowerCase().indexOf(needle);
-      if (index >= 0) {
-        const range = document.createRange();
-        range.setStart(node, index);
-        range.setEnd(node, index + query.length);
-        const rect = range.getBoundingClientRect();
-        const containerRect = container.getBoundingClientRect();
-        container.scrollBy({
-          top: rect.top - containerRect.top - Math.max(100, container.clientHeight * 0.28),
-          behavior: 'smooth',
-        });
-        const selection = window.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-        return true;
-      }
-    }
-    node = walker.nextNode();
-  }
-  return false;
 }
 
 function parseRange(element: Element): { startLine: number; endLine: number } | null {
@@ -112,9 +83,19 @@ export function ReaderView() {
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element || !tab) return;
+    const storeState = useAppStore.getState();
+    const pendingReveal = storeState.revealRequest;
+    const pendingAnchor = storeState.pendingAnchor;
+    const hasRevealForTab = Boolean(
+      pendingReveal && pathKey(pendingReveal.path) === pathKey(tab.path),
+    );
+    const hasAnchorForTab = Boolean(pendingAnchor && pendingAnchor.tabId === tab.id);
     if (lastTabIdRef.current !== tab.id) {
       lastTabIdRef.current = tab.id;
       lastContentRef.current = tab.content;
+      // A search hit / outline anchor from this open is about to scroll; never let the
+      // historical ratio restore (including its trailing rAF) pull the viewport back.
+      if (hasRevealForTab || hasAnchorForTab) return;
       const ratio = useAppStore.getState().scrollByFile[pathKey(tab.path)] ?? 0;
       const apply = () => {
         const currentElement = scrollRef.current;
@@ -126,6 +107,10 @@ export function ReaderView() {
       apply();
       const raf = requestAnimationFrame(apply);
       return () => cancelAnimationFrame(raf);
+    }
+    if (hasRevealForTab || hasAnchorForTab) {
+      lastContentRef.current = tab.content;
+      return;
     }
     if (lastContentRef.current !== tab.content) {
       lastContentRef.current = tab.content;
@@ -165,6 +150,12 @@ export function ReaderView() {
     setSelection(null);
     setHovered(null);
     setEditing(null);
+  }, [tab?.id]);
+
+  // Clear the persistent cross-session search highlight when leaving this tab / view.
+  useEffect(() => {
+    clearSearchRevealHighlight();
+    return () => clearSearchRevealHighlight();
   }, [tab?.id]);
 
   // Exiting edit mode cleanly closes any active inline editor and hover pill.
@@ -225,19 +216,22 @@ export function ReaderView() {
     if (!revealRequest || !tab || pathKey(revealRequest.path) !== pathKey(tab.path)) return;
     const container = scrollRef.current;
     if (!container) return;
-    if (revealRequest.query) {
-      const found = revealQueryIn(container, revealRequest.query);
-      if (!found) {
-        showToast(
-          `已打开文件，但未在渲染正文中定位到“${revealRequest.query}”；可切换到分屏或源码按行定位。`,
-          'info',
-        );
-      }
-      clearRevealRequest(revealRequest.nonce);
-    } else if (revealRequest.line) {
-      showToast(`第 ${revealRequest.line} 行：切换到分屏或源码模式可按行定位。`, 'info');
-      clearRevealRequest(revealRequest.nonce);
+    const result = revealHitInReader(container, tab.content, revealRequest);
+    if (result.ok) {
+      lastScrollTopRef.current = container.scrollTop;
+      lastContentRef.current = tab.content;
+    } else {
+      const targetLabel = revealRequest.query
+        ? `“${revealRequest.query}”`
+        : revealRequest.line
+          ? `第 ${revealRequest.line} 行`
+          : '目标';
+      showToast(
+        `已打开文件，但未在渲染正文中定位到${targetLabel}；可切换到分屏或源码按行定位。`,
+        'info',
+      );
     }
+    clearRevealRequest(revealRequest.nonce);
   }, [
     revealRequest,
     tab?.id,
@@ -454,6 +448,7 @@ export function ReaderView() {
       <div
         ref={scrollRef}
         className="reader-scroll"
+        onMouseDown={() => clearSearchRevealHighlight(scrollRef.current)}
         onMouseUp={captureSelection}
         onKeyUp={captureSelection}
       >

@@ -251,6 +251,7 @@ export interface RevealRequest {
   line?: number;
   column?: number;
   query?: string;
+  caseSensitive?: boolean;
   nonce: number;
 }
 

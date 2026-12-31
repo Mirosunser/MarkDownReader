@@ -73,6 +73,8 @@ const tabLoadPromises = new Map<string, Promise<Tab | null>>();
 /** Monotonic generation/highest request per tab (drops stale reads). */
 const tabLoadLatest = new Map<string, number>();
 let tabLoadSequence = 0;
+let revealSequence = 0;
+let anchorSequence = 0;
 /** Host-prewarmed files, only consulted while init/openFile run before the map is cleared. */
 let initPreloadedFiles: Map<string, ReadFileResult> | null = null;
 let wallpapersLoaded = false;
@@ -113,6 +115,7 @@ export interface OpenFileOptions {
   line?: number;
   column?: number;
   query?: string;
+  caseSensitive?: boolean;
   quiet?: boolean;
 }
 
@@ -936,15 +939,41 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         state = get();
         existing = state.tabs.find((tab) => tab.id === loaded.id) ?? loaded;
       }
+      const target = existing;
       const previousActive = selectActiveTab(state);
-      const root = existing.rootPath;
+      const root = target.rootPath;
       const rootChanged = pathKey(state.currentRoot ?? '') !== pathKey(root);
+      const locateRequested = Boolean(options.anchor || options.line || options.query);
+      const nextPendingAnchor = options.anchor
+        ? { tabId: target.id, anchor: options.anchor, nonce: ++anchorSequence }
+        : undefined;
+      const nextRevealRequest =
+        options.line || options.query
+          ? {
+              path: target.path,
+              line: options.line,
+              column: options.column,
+              query: options.query,
+              caseSensitive: options.caseSensitive,
+              nonce: ++revealSequence,
+            }
+          : undefined;
       set((current) => ({
         currentRoot: root,
-        activeTabByRoot: { ...current.activeTabByRoot, [pathKey(root)]: existing!.id },
-        headings: previousActive?.id === existing!.id ? current.headings : [],
-        diffOpen: previousActive?.id === existing!.id ? current.diffOpen : false,
-        diffOverride: previousActive?.id === existing!.id ? current.diffOverride : null,
+        activeTabByRoot: { ...current.activeTabByRoot, [pathKey(root)]: target.id },
+        headings: previousActive?.id === target.id ? current.headings : [],
+        diffOpen: locateRequested
+          ? false
+          : previousActive?.id === target.id
+            ? current.diffOpen
+            : false,
+        diffOverride: locateRequested
+          ? null
+          : previousActive?.id === target.id
+            ? current.diffOverride
+            : null,
+        ...(nextPendingAnchor ? { pendingAnchor: nextPendingAnchor } : {}),
+        ...(nextRevealRequest ? { revealRequest: nextRevealRequest } : {}),
       }));
       if (rootChanged) {
         try {
@@ -953,19 +982,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           pushToast(`监听目录失败：${errorText(error)}`, 'error');
         }
       }
-      if (options.anchor) set({ pendingAnchor: { tabId: existing.id, anchor: options.anchor, nonce: Date.now() } });
-      if (options.line || options.query) {
-        set({
-          revealRequest: {
-            path: existing.path,
-            line: options.line,
-            column: options.column,
-            query: options.query,
-            nonce: Date.now(),
-          },
-        });
-      }
-      return existing;
+      return target;
     }
 
     let rootPath = options.rootPath
@@ -983,16 +1000,60 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       state = get();
       existing = state.tabs.find((tab) => pathKey(tab.path) === pathKey(path));
       if (existing) {
+        const target = existing;
+        const previousActive = selectActiveTab(get());
+        const locateRequested = Boolean(options.anchor || options.line || options.query);
+        const nextPendingAnchor = options.anchor
+          ? { tabId: target.id, anchor: options.anchor, nonce: ++anchorSequence }
+          : undefined;
+        const nextRevealRequest =
+          options.line || options.query
+            ? {
+                path: target.path,
+                line: options.line,
+                column: options.column,
+                query: options.query,
+                caseSensitive: options.caseSensitive,
+                nonce: ++revealSequence,
+              }
+            : undefined;
         set((current) => ({
-          currentRoot: existing!.rootPath,
-          activeTabByRoot: { ...current.activeTabByRoot, [pathKey(existing!.rootPath)]: existing!.id },
+          currentRoot: target.rootPath,
+          activeTabByRoot: { ...current.activeTabByRoot, [pathKey(target.rootPath)]: target.id },
+          headings: previousActive?.id === target.id ? current.headings : [],
+          diffOpen: locateRequested
+            ? false
+            : previousActive?.id === target.id
+              ? current.diffOpen
+              : false,
+          diffOverride: locateRequested
+            ? null
+            : previousActive?.id === target.id
+              ? current.diffOverride
+              : null,
+          ...(nextPendingAnchor ? { pendingAnchor: nextPendingAnchor } : {}),
+          ...(nextRevealRequest ? { revealRequest: nextRevealRequest } : {}),
         }));
-        return existing;
+        return target;
       }
       const dataPath = normalizePath(data.path);
       const actualRoot = findRootForPath(get().roots, dataPath) ?? rootPath;
       const tab = makeTab(actualRoot, data);
       const previousRoot = get().currentRoot;
+      const nextPendingAnchor = options.anchor
+        ? { tabId: tab.id, anchor: options.anchor, nonce: ++anchorSequence }
+        : undefined;
+      const nextRevealRequest =
+        options.line || options.query
+          ? {
+              path: tab.path,
+              line: options.line,
+              column: options.column,
+              query: options.query,
+              caseSensitive: options.caseSensitive,
+              nonce: ++revealSequence,
+            }
+          : undefined;
       set((current) => ({
         tabs: [...current.tabs, tab],
         currentRoot: actualRoot,
@@ -1000,6 +1061,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         headings: [],
         diffOpen: false,
         diffOverride: null,
+        ...(nextPendingAnchor ? { pendingAnchor: nextPendingAnchor } : {}),
+        ...(nextRevealRequest ? { revealRequest: nextRevealRequest } : {}),
       }));
       if (pathKey(previousRoot ?? '') !== pathKey(actualRoot)) {
         try {
@@ -1007,18 +1070,6 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         } catch (error) {
           pushToast(`监听目录失败：${errorText(error)}`, 'error');
         }
-      }
-      if (options.anchor) set({ pendingAnchor: { tabId: tab.id, anchor: options.anchor, nonce: Date.now() } });
-      if (options.line || options.query) {
-        set({
-          revealRequest: {
-            path: tab.path,
-            line: options.line,
-            column: options.column,
-            query: options.query,
-            nonce: Date.now(),
-          },
-        });
       }
       return tab;
     } catch (error) {
@@ -1813,7 +1864,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   },
 
   setPendingAnchorFromLink(tabId, anchor) {
-    set({ pendingAnchor: { tabId, anchor, nonce: Date.now() } });
+    set({ pendingAnchor: { tabId, anchor, nonce: ++anchorSequence } });
   },
 
   clearPendingAnchor(nonce) {

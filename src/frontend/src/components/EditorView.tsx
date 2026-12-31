@@ -204,14 +204,40 @@ export function EditorView() {
     const lineNumber = Math.min(Math.max(revealRequest.line ?? 1, 1), view.state.doc.lines);
     const line = view.state.doc.line(lineNumber);
     const columnOffset = Math.min(Math.max((revealRequest.column ?? 1) - 1, 0), line.length);
-    const pos = line.from + columnOffset;
+    const query = revealRequest.query ?? '';
+    let selectionStart = line.from + columnOffset;
+    let selectionEnd = selectionStart;
+    if (query) {
+      const haystack = revealRequest.caseSensitive ? line.text : line.text.toLowerCase();
+      const needle = revealRequest.caseSensitive ? query : query.toLowerCase();
+      if (haystack.slice(columnOffset, columnOffset + needle.length) === needle) {
+        selectionStart = line.from + columnOffset;
+        selectionEnd = selectionStart + query.length;
+      }
+    }
     view.dispatch({
-      selection: { anchor: pos },
-      effects: CodeMirrorView.scrollIntoView(pos, { y: 'center' }),
+      selection: { anchor: selectionStart, head: selectionEnd },
+      effects: CodeMirrorView.scrollIntoView(selectionStart, { y: 'center' }),
     });
     view.focus();
+    if (viewMode === 'split' && !isParallelSplit && previewScrollRef.current) {
+      requestAnimationFrame(() => {
+        const preview = previewScrollRef.current;
+        const currentView = editorViewRef.current;
+        if (preview && currentView) syncEditorToPreview(currentView, preview);
+      });
+    }
     clearRevealRequest(revealRequest.nonce);
-  }, [revealRequest, tab?.id, tab?.path, clearRevealRequest]);
+  }, [
+    revealRequest,
+    tab?.id,
+    tab?.path,
+    tab?.loaded,
+    tab?.loading,
+    viewMode,
+    isParallelSplit,
+    clearRevealRequest,
+  ]);
 
   // Two-way block-aligned scroll sync for continuous split preview (source line ↔ rendered block).
   useEffect(() => {

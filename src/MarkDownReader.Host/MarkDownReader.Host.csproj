@@ -11,10 +11,10 @@
     <RootNamespace>MarkDownReader.Host</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\MarkDownReader.ico</ApplicationIcon>
-    <Version>26.12.31.1512</Version>
-    <AssemblyVersion>26.12.31.1512</AssemblyVersion>
-    <FileVersion>26.12.31.1512</FileVersion>
-    <InformationalVersion>26.12.31.1512</InformationalVersion>
+    <Version>26.12.31.1627</Version>
+    <AssemblyVersion>26.12.31.1627</AssemblyVersion>
+    <FileVersion>26.12.31.1627</FileVersion>
+    <InformationalVersion>26.12.31.1627</InformationalVersion>
     <AssemblyTitle>MarkDownReader</AssemblyTitle>
     <Product>MarkDownReader</Product>
     <Description>MarkDownReader - local Markdown reading and light editing host.</Description>

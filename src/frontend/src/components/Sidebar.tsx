@@ -860,6 +860,7 @@ function SearchPanel() {
   const [searchedScope, setSearchedScope] = useState<SearchScope>('current');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeHitKey, setActiveHitKey] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestSequence = useRef(0);
   const searchedScopeRef = useRef<SearchScope>('current');
@@ -872,6 +873,7 @@ function SearchPanel() {
     setSearchedQuery('');
     setError(null);
     setLoading(false);
+    setActiveHitKey(null);
   }, []);
 
   useEffect(() => {
@@ -926,6 +928,7 @@ function SearchPanel() {
       return;
     }
     const sequence = ++requestSequence.current;
+    setActiveHitKey(null);
     setLoading(true);
     setError(null);
     try {
@@ -946,12 +949,14 @@ function SearchPanel() {
     }
   }
 
-  async function openHit(hit: SearchHit) {
+  async function openHit(hit: SearchHit, index: number) {
+    setActiveHitKey(`${hit.path}:${hit.line}:${hit.column}:${index}`);
     await openFile(hit.path, {
       rootPath: hit.rootPath ?? root ?? undefined,
       line: hit.line,
       column: hit.column,
       query: searchedQuery || query.trim(),
+      caseSensitive: searchedCaseSensitive,
     });
   }
 
@@ -1063,30 +1068,34 @@ function SearchPanel() {
               </div>
             ) : (
               <ul className="search-hit-list">
-                {results.hits.map((hit, index) => (
-                  <li key={`${hit.path}:${hit.line}:${hit.column}:${index}`}>
-                    <button
-                      type="button"
-                      className="search-hit"
-                      title={`${hit.path}:${hit.line}:${hit.column}`}
-                      onClick={() => void openHit(hit)}
-                    >
-                      <div className="search-hit-header">
-                        <FileText size={14} />
-                        {showRootBadge && hit.rootPath && (
-                          <span className="search-hit-root" title={hit.rootPath}>
-                            {basename(hit.rootPath)}
-                          </span>
-                        )}
-                        <span className="search-hit-path">{hit.relativePath}</span>
-                        <span className="search-hit-line">:{hit.line}</span>
-                      </div>
-                      <div className="search-hit-snippet">
-                        {highlightSnippet(hit.lineText, searchedQuery, searchedCaseSensitive)}
-                      </div>
-                    </button>
-                  </li>
-                ))}
+                {results.hits.map((hit, index) => {
+                  const hitKey = `${hit.path}:${hit.line}:${hit.column}:${index}`;
+                  return (
+                    <li key={hitKey}>
+                      <button
+                        type="button"
+                        className={`search-hit${activeHitKey === hitKey ? ' active' : ''}`}
+                        aria-current={activeHitKey === hitKey ? 'true' : undefined}
+                        title={`${hit.path}:${hit.line}:${hit.column}`}
+                        onClick={() => void openHit(hit, index)}
+                      >
+                        <div className="search-hit-header">
+                          <FileText size={14} />
+                          {showRootBadge && hit.rootPath && (
+                            <span className="search-hit-root" title={hit.rootPath}>
+                              {basename(hit.rootPath)}
+                            </span>
+                          )}
+                          <span className="search-hit-path">{hit.relativePath}</span>
+                          <span className="search-hit-line">:{hit.line}</span>
+                        </div>
+                        <div className="search-hit-snippet">
+                          {highlightSnippet(hit.lineText, searchedQuery, searchedCaseSensitive)}
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </>

@@ -347,6 +347,7 @@ export function ParallelSplitView() {
   const [activeEdit, setActiveEdit] = useState<ActiveRowEdit | null>(null);
   const activeEditRef = useRef<ActiveRowEdit | null>(null);
   const [hoveredRow, setHoveredRow] = useState<number | null>(null);
+  const [flashedRowIndex, setFlashedRowIndex] = useState<number | null>(null);
   const [mermaid, setMermaid] = useState<{ svg: string; source: string } | null>(null);
   const [splitPct, setSplitPct] = useState<number>(48);
   const [baseSnapshot, setBaseSnapshot] = useState<{ tabId: string; content: string }>({
@@ -354,6 +355,7 @@ export function ParallelSplitView() {
     content: tab?.content ?? '',
   });
   const pendingFocusLineRef = useRef<number | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
 
   const openLink = useMarkdownLinks(tab, scrollRef);
   const updateActiveEdit = useCallback((next: ActiveRowEdit | null) => {
@@ -454,23 +456,141 @@ export function ParallelSplitView() {
   // Full-text search jump (`revealRequest`).
   useEffect(() => {
     if (!revealRequest || !tab || pathKey(revealRequest.path) !== pathKey(tab.path)) return;
+    if (baseSnapshot.tabId !== tab.id) return;
+    if (baseSnapshot.content !== tab.content) {
+      if (activeEditRef.current) updateActiveEdit(null);
+      return;
+    }
+    const container = scrollRef.current;
+    if (!container) return;
     const line0 = Math.max(0, (revealRequest.line ?? 1) - 1);
-    const idx = parsed.blocks.findIndex(
+    const column0 = Math.max(0, (revealRequest.column ?? 1) - 1);
+    let idx = parsed.blocks.findIndex(
       (b) => !b.readonly && line0 >= b.startLine && line0 < Math.max(b.endLine, b.startLine + 1),
     );
+    if (idx < 0) {
+      idx = parsed.blocks.findIndex(
+        (b) => line0 >= b.startLine && line0 < Math.max(b.endLine, b.startLine + 1),
+      );
+    }
+    const query = revealRequest.query ?? '';
+    const caseSensitive = Boolean(revealRequest.caseSensitive);
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('.parallel-row'));
+    if (idx < 0 && query) {
+      // Footnote/frontmatter blocks can have no line mapping; fall back to rendered text.
+      const haystack = caseSensitive ? query : query.toLowerCase();
+      const textMatches = rows
+        .map((row, rowIndex) => {
+          const text = row.querySelector('.parallel-preview-body')?.textContent ?? '';
+          return (caseSensitive ? text : text.toLowerCase()).includes(haystack)
+            ? rowIndex
+            : -1;
+        })
+        .filter((rowIndex) => rowIndex >= 0);
+      // Prefer an unmapped readonly block (e.g. footnote definitions) over unrelated rows
+      // that happen to contain the same query earlier in the document.
+      idx =
+        textMatches.find((rowIndex) => parsed.blocks[rowIndex]?.readonly) ??
+        textMatches[0] ??
+        -1;
+    }
+    if (idx >= 0 && query && parsed.blocks[idx]?.kind === 'meta') {
+      // A footnote definition line can appear in both the raw "meta" row and the readonly
+      // rendered footnote block; prefer the readonly block that actually displays the hit.
+      const needle = caseSensitive ? query : query.toLowerCase();
+      const readonlyMatch = rows.findIndex((row, rowIndex) => {
+        if (!parsed.blocks[rowIndex]?.readonly) return false;
+        const text = row.querySelector('.parallel-preview-body')?.textContent ?? '';
+        return (caseSensitive ? text : text.toLowerCase()).includes(needle);
+      });
+      if (readonlyMatch >= 0) idx = readonlyMatch;
+    }
     if (idx >= 0) {
+      const block = parsed.blocks[idx];
+      const row = rows[idx] ?? null;
       const ta = textareaMapRef.current.get(idx);
-      if (ta) {
-        ta.focus();
-        ta.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const flashRow = () => {
+        setFlashedRowIndex(idx);
+        if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = window.setTimeout(() => {
+          setFlashedRowIndex((previous) => (previous === idx ? null : previous));
+          flashTimerRef.current = null;
+        }, 1700);
+      };
+
+      if (block.readonly || !ta) {
+        row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        if (block.readonly) flashRow();
+      } else {
+        const sourceLines = block.source.split('\n');
+        const relativeLine = Math.max(
+          0,
+          Math.min(line0 - block.startLine, Math.max(0, sourceLines.length - 1)),
+        );
+        let lineStart = 0;
+        for (let i = 0; i < relativeLine; i += 1) {
+          lineStart += sourceLines[i].length + 1;
+        }
+        const lineText = sourceLines[relativeLine] ?? '';
+        const column = Math.min(Math.max(column0, 0), lineText.length);
+        let selectionStart = lineStart + column;
+        let selectionEnd = selectionStart;
+        if (query) {
+          const haystack = caseSensitive ? lineText : lineText.toLowerCase();
+          const needle = caseSensitive ? query : query.toLowerCase();
+          if (haystack.slice(column, column + needle.length) === needle) {
+            selectionEnd = selectionStart + query.length;
+          } else {
+            const occurrences: number[] = [];
+            let from = 0;
+            while (from <= haystack.length - needle.length) {
+              const found = haystack.indexOf(needle, from);
+              if (found < 0) break;
+              occurrences.push(found);
+              from = found + Math.max(1, needle.length);
+            }
+            if (occurrences.length > 0) {
+              const closest = occurrences.reduce((best, candidate) =>
+                Math.abs(candidate - column) < Math.abs(best - column) ? candidate : best,
+              );
+              selectionStart = lineStart + closest;
+              selectionEnd = selectionStart + query.length;
+            }
+          }
+        }
+        ta.focus({ preventScroll: true });
+        ta.setSelectionRange(selectionStart, selectionEnd);
+        row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        // Focusing a row creates its active edit state; re-apply the exact selection after commit.
+        requestAnimationFrame(() => {
+          const current = textareaMapRef.current.get(idx);
+          if (!current) return;
+          current.focus({ preventScroll: true });
+          current.setSelectionRange(selectionStart, selectionEnd);
+        });
       }
     }
     clearRevealRequest(revealRequest.nonce);
-  }, [revealRequest, tab?.id, tab?.path, parsed.blocks, clearRevealRequest]);
+  }, [
+    revealRequest,
+    tab?.id,
+    tab?.path,
+    baseSnapshot.tabId,
+    baseSnapshot.content,
+    parsed.blocks,
+    clearRevealRequest,
+  ]);
 
   useEffect(() => {
     setMermaid(null);
   }, [tab?.id]);
+
+  useEffect(
+    () => () => {
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    },
+    [],
+  );
 
   const handleRowFocus = useCallback((rowIndex: number, block: RenderedBlock) => {
     if (block.readonly) return;
@@ -629,7 +749,7 @@ export function ParallelSplitView() {
                 key={block.key}
                 className={`parallel-row${isActive ? ' active' : ''}${isHovered ? ' hovered' : ''}${
                   block.readonly ? ' readonly' : ''
-                }`}
+                }${flashedRowIndex === index ? ' search-reveal-block-flash' : ''}`}
                 onMouseEnter={() => setHoveredRow(index)}
                 onMouseLeave={() => setHoveredRow((prev) => (prev === index ? null : prev))}
               >
