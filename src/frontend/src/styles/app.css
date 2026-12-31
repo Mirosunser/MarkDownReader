@@ -2761,6 +2761,40 @@ html[data-theme='dark'] ::highlight(doc-find-current) {
   height: 30px;
 }
 
+.diff-scope-switch {
+  flex: none;
+  height: 30px;
+}
+
+.diff-scope-switch button {
+  height: 24px;
+  padding: 0 9px;
+}
+
+.diff-read-exit {
+  height: 30px;
+  white-space: nowrap;
+}
+
+.diff-header {
+  row-gap: 8px;
+}
+
+@media (max-width: 960px) {
+  .diff-header {
+    align-items: flex-start;
+  }
+
+  .diff-heading {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .diff-nav {
+    margin-left: 0;
+  }
+}
+
 .diff-scroll {
   flex: 1;
   min-height: 0;

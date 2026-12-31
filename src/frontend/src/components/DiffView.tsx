@@ -36,13 +36,29 @@ export function DiffView() {
   const tab = useAppStore(selectActiveTab);
   const override = useAppStore((state) => state.diffOverride);
   const closeDiff = useAppStore((state) => state.closeDiff);
+  const dismissNotice = useAppStore((state) => state.dismissNotice);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set());
   const [currentBlock, setCurrentBlock] = useState(0);
+  const [scopeMode, setScopeMode] = useState<'cumulative' | 'last'>('cumulative');
 
-  const before = override?.before ?? tab?.prevSnapshot ?? '';
+  const overrideActive = Boolean(override);
+  const canSwitchScope = Boolean(
+    !override &&
+      tab &&
+      tab.prevSnapshot !== null &&
+      tab.lastStepSnapshot !== null &&
+      tab.externalUpdateCount > 1,
+  );
+  const effectiveScope: 'cumulative' | 'last' = canSwitchScope ? scopeMode : 'cumulative';
+  const lastStep = effectiveScope === 'last' ? (tab?.lastStepSnapshot ?? null) : null;
+  const before = override?.before ?? lastStep ?? tab?.prevSnapshot ?? '';
   const after = override?.after ?? tab?.content ?? '';
-  const beforeLabel = override?.beforeLabel ?? '上一版本';
+  const cumulativeLabel =
+    tab && tab.externalUpdateCount > 1
+      ? `本轮修改前（共 ${tab.externalUpdateCount} 次外部更新）`
+      : '上一版本';
+  const beforeLabel = override?.beforeLabel ?? (lastStep !== null ? '上一步版本' : cumulativeLabel);
   const afterLabel = override?.afterLabel ?? (tab && isTabDirty(tab) ? '当前编辑' : '当前内容');
 
   const rows = useMemo<DiffRow[]>(() => {
@@ -138,11 +154,23 @@ export function DiffView() {
     return result;
   }, [rows]);
 
+  // Switching tabs or entering/leaving an override diff starts a fresh view.
+  useEffect(() => {
+    setScopeMode('cumulative');
+  }, [tab?.id, overrideActive]);
+
+  // Only reset folds/scroll when the viewed tab, override mode or diff scope
+  // changes. Live external updates keep the user's scroll position and folds.
   useEffect(() => {
     setExpandedGroups(new Set());
     setCurrentBlock(0);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [before, after]);
+  }, [tab?.id, overrideActive, effectiveScope]);
+
+  // Keep the active block index valid when the diff shrinks after a live update.
+  useEffect(() => {
+    setCurrentBlock((previous) => Math.min(previous, Math.max(0, blockCount - 1)));
+  }, [blockCount]);
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -269,6 +297,28 @@ export function DiffView() {
             </span>
           </div>
         </div>
+        {canSwitchScope && tab && (
+          <div className="segmented diff-scope-switch" role="group" aria-label="Diff 范围">
+            <button
+              type="button"
+              className={effectiveScope === 'cumulative' ? 'active' : ''}
+              title="显示本轮全部外部更新的累计差异"
+              aria-pressed={effectiveScope === 'cumulative'}
+              onClick={() => setScopeMode('cumulative')}
+            >
+              本轮累计 ({tab.externalUpdateCount}次)
+            </button>
+            <button
+              type="button"
+              className={effectiveScope === 'last' ? 'active' : ''}
+              title="仅显示最后一次外部更新前后的差异"
+              aria-pressed={effectiveScope === 'last'}
+              onClick={() => setScopeMode('last')}
+            >
+              仅最后一步
+            </button>
+          </div>
+        )}
         <div className="diff-stats" aria-label={`新增 ${stats.added} 行，删除 ${stats.removed} 行`}>
           <span className="diff-stat-added">+{stats.added}</span>
           <span className="diff-stat-sep">/</span>
@@ -299,6 +349,20 @@ export function DiffView() {
             <ChevronDown size={15} />
           </button>
         </div>
+        {!override && tab?.notice?.kind === 'updated' && (
+          <button
+            type="button"
+            className="btn btn-primary btn-small diff-read-exit"
+            title="标记本轮更新已读并结束累计，退出 Diff"
+            onClick={() => {
+              dismissNotice(tab.id);
+              closeDiff();
+            }}
+          >
+            <Check size={15} />
+            已读并退出
+          </button>
+        )}
         <button type="button" className="btn btn-ghost btn-small diff-exit" onClick={closeDiff}>
           <X size={15} />
           退出 Diff

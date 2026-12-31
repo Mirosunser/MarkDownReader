@@ -13,14 +13,24 @@ export function UpdateBanner() {
   const notice = tab.notice;
 
   if (notice.kind === 'updated') {
+    const count = notice.count ?? 1;
+    const multiple = count > 1;
     return (
       <div className="update-banner notice-updated" role="status">
         <div className="update-banner-icon">
           <RefreshCw size={17} />
         </div>
         <div className="update-banner-text">
-          <strong>
-            文件已更新（+{notice.added} / -{notice.removed}）
+          <strong
+            title={
+              multiple
+                ? '同一批快速写入会自动合并为一次更新；点击忽略或已读后下一轮更新将重新开始累计'
+                : undefined
+            }
+          >
+            {multiple
+              ? `文件已更新（+${notice.added} / -${notice.removed} · 共 ${count} 次外部更新）`
+              : `文件已更新（+${notice.added} / -${notice.removed}）`}
           </strong>
           <span>已保留当前滚动位置，未保存编辑不会被自动覆盖。</span>
         </div>
@@ -29,7 +39,12 @@ export function UpdateBanner() {
             <GitCompare size={14} />
             查看 Diff
           </button>
-          <button type="button" className="btn btn-small btn-ghost" onClick={() => dismissNotice(tab.id)}>
+          <button
+            type="button"
+            className="btn btn-small btn-ghost"
+            title="忽略横幅并结束本轮累计（仍可通过顶部 Diff 回看本次变更）"
+            onClick={() => dismissNotice(tab.id)}
+          >
             忽略
           </button>
         </div>

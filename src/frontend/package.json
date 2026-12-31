@@ -1,7 +1,7 @@
 {
   "name": "markdownreader-frontend",
   "private": true,
-  "version": "26.12.31-1301",
+  "version": "26.12.31-1357",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",

@@ -66,6 +66,8 @@ let persistTimer: number | null = null;
 let lastPersistSignature = '';
 let tabSequence = 0;
 let reconciling = false;
+/** Per-tab monotonic request generation for reloadExternalTab (drops stale async reads). */
+const reloadSeqByTab = new Map<string, number>();
 
 /**
  * Tab identity is deliberately independent from its path. Renaming a file must
@@ -273,10 +275,20 @@ function makeTab(rootPath: string, data: ReadFileResult, id?: string): Tab {
     size: data.size,
     mtimeMs: data.mtimeMs,
     prevSnapshot: null,
+    externalBatchActive: false,
+    lastStepSnapshot: null,
+    externalUpdateCount: 0,
     pendingExternal: null,
     notice: null,
     missing: false,
   };
+}
+
+/** True when two texts differ only by trailing newline characters (zero line changes). */
+function isTrailingNewlineOnlyChange(a: string, b: string): boolean {
+  if (a === b) return false;
+  const stripTrailingNewlines = (text: string) => text.replace(/(?:\r?\n)+$/, '');
+  return stripTrailingNewlines(a) === stripTrailingNewlines(b);
 }
 
 function remapPrefix(path: string, oldPrefix: string, newPrefix: string): string {
@@ -344,79 +356,175 @@ function panelVisibleInLayout(layout: WorkbenchLayoutState, panel: 'files' | 'ou
 async function reloadExternalTab(tabId: string): Promise<void> {
   const initial = useAppStore.getState().tabs.find((tab) => tab.id === tabId);
   if (!initial) return;
+  const seq = (reloadSeqByTab.get(tabId) ?? 0) + 1;
+  reloadSeqByTab.set(tabId, seq);
   let data: ReadFileResult;
   try {
     data = await invoke<ReadFileResult>('fs.readFile', { path: initial.path });
   } catch (error) {
     const current = useAppStore.getState().tabs.find((tab) => tab.id === tabId);
     if (!current) return;
+    if (reloadSeqByTab.get(tabId) !== seq) return;
+    if (pathKey(current.path) !== pathKey(initial.path)) return;
     const message = errorText(error);
     if (/不存在|找不到|not found|does not exist|Could not find/i.test(message)) {
       markTabMissing(tabId, '文件已从磁盘删除或移动。');
     }
     return;
   }
-  const current = useAppStore.getState().tabs.find((tab) => tab.id === tabId);
-  if (!current || pathKey(current.path) !== pathKey(initial.path)) return;
-  if (current.sha256 === data.sha256 && !current.missing) return;
+  if (reloadSeqByTab.get(tabId) !== seq) return;
 
-  const dirty = current.content !== current.savedContent;
-  if (!dirty) {
-    const changed = current.content !== data.content;
-    const stats = changed ? countLineChanges(current.content, data.content) : { added: 0, removed: 0 };
-    useAppStore.setState((state) => ({
-      tabs: state.tabs.map((tab) => {
-        if (tab.id !== tabId) return tab;
-        const notice: UpdateNotice | null | undefined = changed
-          ? { kind: 'updated', added: stats.added, removed: stats.removed }
-          : tab.missing
-            ? null
-            : tab.notice;
-        return {
-          ...tab,
-          content: data.content,
-          savedContent: data.content,
-          encoding: data.encoding,
-          eol: data.eol,
-          sha256: data.sha256,
-          size: data.size,
-          mtimeMs: data.mtimeMs,
-          prevSnapshot: changed ? tab.content : tab.prevSnapshot,
-          pendingExternal: null,
-          missing: false,
-          notice,
-        };
-      }),
-    }));
-    return;
-  }
+  useAppStore.setState((state) => {
+    // Re-check the generation inside the updater so an older read can never
+    // overwrite a newer applied version.
+    if (reloadSeqByTab.get(tabId) !== seq) return state;
+    const tab = state.tabs.find((item) => item.id === tabId);
+    if (!tab || pathKey(tab.path) !== pathKey(initial.path)) return state;
+    if (tab.sha256 === data.sha256 && !tab.missing) return state;
 
-  if (current.pendingExternal?.sha256 === data.sha256) return;
-  const pending: PendingExternal = {
-    content: data.content,
-    sha256: data.sha256,
-    size: data.size,
-    mtimeMs: data.mtimeMs,
-    encoding: data.encoding,
-    eol: data.eol,
-  };
-  const stats = countLineChanges(current.savedContent, data.content);
-  useAppStore.setState((state) => ({
-    tabs: state.tabs.map((tab) =>
-      tab.id === tabId
-        ? {
-            ...tab,
-            pendingExternal: pending,
-            notice: {
-              kind: 'conflict',
-              added: stats.added,
-              removed: stats.removed,
-              message: '磁盘文件已被外部修改',
-            },
+    const dirty = tab.content !== tab.savedContent;
+    if (!dirty) {
+      const wasMissing = Boolean(tab.missing);
+      const changed = tab.content !== data.content;
+      const base: Tab = {
+        ...tab,
+        content: data.content,
+        savedContent: data.content,
+        encoding: data.encoding,
+        eol: data.eol,
+        sha256: data.sha256,
+        size: data.size,
+        mtimeMs: data.mtimeMs,
+        pendingExternal: null,
+        missing: false,
+      };
+
+      // A1: file exists with unchanged text (e.g. recovered from a transient
+      // missing state, or metadata/encoding-only change).
+      if (!changed) {
+        let next: Tab = base;
+        if (wasMissing) {
+          if (tab.externalBatchActive && tab.prevSnapshot !== null) {
+            const stats = countLineChanges(tab.prevSnapshot, data.content);
+            if (
+              (stats.added === 0 && stats.removed === 0) ||
+              isTrailingNewlineOnlyChange(tab.prevSnapshot, data.content)
+            ) {
+              next = {
+                ...base,
+                notice: null,
+                prevSnapshot: null,
+                lastStepSnapshot: null,
+                externalUpdateCount: 0,
+                externalBatchActive: false,
+              };
+            } else {
+              const count = Math.max(
+                tab.externalUpdateCount,
+                tab.notice?.kind === 'updated' ? (tab.notice.count ?? 0) : 0,
+                1,
+              );
+              next = {
+                ...base,
+                notice: {
+                  kind: 'updated',
+                  added: stats.added,
+                  removed: stats.removed,
+                  count,
+                },
+              };
+            }
+          } else {
+            next = { ...base, notice: null };
           }
-        : tab,
-    ),
-  }));
+        }
+        return {
+          tabs: state.tabs.map((item) => (item.id === tabId ? next : item)),
+        };
+      }
+
+      // A2: clean external text change -> accumulate against the batch baseline.
+      const continueBatch = tab.externalBatchActive && tab.prevSnapshot !== null;
+      const baseline = continueBatch ? tab.prevSnapshot! : tab.content;
+      const nextCount = continueBatch
+        ? Math.max(
+            tab.externalUpdateCount,
+            tab.notice?.kind === 'updated' ? (tab.notice.count ?? 0) : 0,
+          ) + 1
+        : 1;
+      const stats = countLineChanges(baseline, data.content);
+      if (
+        (stats.added === 0 && stats.removed === 0) ||
+        isTrailingNewlineOnlyChange(baseline, data.content)
+      ) {
+        const next: Tab = {
+          ...base,
+          notice: null,
+          prevSnapshot: null,
+          lastStepSnapshot: null,
+          externalUpdateCount: 0,
+          externalBatchActive: false,
+        };
+        return {
+          tabs: state.tabs.map((item) => (item.id === tabId ? next : item)),
+        };
+      }
+      const next: Tab = {
+        ...base,
+        prevSnapshot: baseline,
+        lastStepSnapshot: nextCount > 1 ? tab.content : null,
+        externalUpdateCount: nextCount,
+        externalBatchActive: true,
+        notice: {
+          kind: 'updated',
+          added: stats.added,
+          removed: stats.removed,
+          count: nextCount,
+        },
+      };
+      return {
+        tabs: state.tabs.map((item) => (item.id === tabId ? next : item)),
+      };
+    }
+
+    // Branch B: local unsaved edits -> conflict with the latest disk version.
+    if (tab.pendingExternal?.sha256 === data.sha256) return state;
+    const pending: PendingExternal = {
+      content: data.content,
+      sha256: data.sha256,
+      size: data.size,
+      mtimeMs: data.mtimeMs,
+      encoding: data.encoding,
+      eol: data.eol,
+    };
+    const stats = countLineChanges(tab.savedContent, data.content);
+    const activeTab = selectActiveTab(state);
+    const syncConflictOverride = Boolean(
+      state.diffOpen && state.diffOverride && activeTab?.id === tabId,
+    );
+    return {
+      tabs: state.tabs.map((item) =>
+        item.id === tabId
+          ? {
+              ...item,
+              pendingExternal: pending,
+              externalBatchActive: false,
+              externalUpdateCount: 0,
+              lastStepSnapshot: null,
+              notice: {
+                kind: 'conflict',
+                added: stats.added,
+                removed: stats.removed,
+                message: '磁盘文件已被外部修改',
+              },
+            }
+          : item,
+      ),
+      ...(syncConflictOverride && state.diffOverride
+        ? { diffOverride: { ...state.diffOverride, after: data.content } }
+        : {}),
+    };
+  });
 }
 
 function markTabMissing(tabId: string, message: string): void {
@@ -773,6 +881,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     const state = get();
     const index = state.tabs.findIndex((tab) => tab.id === id);
     if (index < 0) return;
+    reloadSeqByTab.delete(id);
     const tab = state.tabs[index];
     const rootKey = pathKey(tab.rootPath);
     const wasActive = state.activeTabByRoot[rootKey] === id;
@@ -804,6 +913,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     // Remove every target tab in one update (and therefore one persistence pass).
     const remaining = state.tabs.filter((tab) => !idSet.has(tab.id));
     const activeMap = { ...state.activeTabByRoot };
+    for (const tab of closing) reloadSeqByTab.delete(tab.id);
 
     // Only roots whose currently active tab is being closed need a new active tab.
     const affectedRootKeys = new Set<string>();
@@ -948,6 +1058,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }
     const scrollByFile = { ...state.scrollByFile };
     for (const tab of removedTabs) delete scrollByFile[pathKey(tab.path)];
+    for (const tab of removedTabs) reloadSeqByTab.delete(tab.id);
     set({
       roots: remainingRoots,
       tabs: remainingTabs,
@@ -979,6 +1090,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     const state = get();
     if (state.roots.length === 0) return;
     const count = state.roots.length;
+    reloadSeqByTab.clear();
     set({
       roots: [],
       currentRoot: null,
@@ -1030,6 +1142,9 @@ export const useAppStore = create<AppStore>()((set, get) => ({
                 ...item,
                 savedContent: savedText,
                 prevSnapshot: baseBefore,
+                externalBatchActive: false,
+                externalUpdateCount: 0,
+                lastStepSnapshot: null,
                 sha256: result.sha256,
                 size: result.size,
                 mtimeMs: result.mtimeMs,
@@ -1074,6 +1189,9 @@ export const useAppStore = create<AppStore>()((set, get) => ({
               content: pending.content,
               savedContent: pending.content,
               prevSnapshot: item.content,
+              externalBatchActive: false,
+              externalUpdateCount: 0,
+              lastStepSnapshot: null,
               encoding: pending.encoding,
               eol: pending.eol,
               sha256: pending.sha256,
@@ -1102,6 +1220,9 @@ export const useAppStore = create<AppStore>()((set, get) => ({
               sha256: pending.sha256,
               mtimeMs: pending.mtimeMs,
               size: pending.size,
+              externalBatchActive: false,
+              externalUpdateCount: 0,
+              lastStepSnapshot: null,
               pendingExternal: null,
               notice: null,
             }
@@ -1113,7 +1234,21 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   dismissNotice(id) {
     set((state) => ({
-      tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, notice: null } : tab)),
+      tabs: state.tabs.map((tab) => {
+        if (tab.id !== id) return tab;
+        if (tab.notice?.kind === 'updated') {
+          // Keep prevSnapshot/lastStep/count for a final look via the top Diff button,
+          // but end the batch so the next external update starts a fresh baseline.
+          return { ...tab, notice: null, externalBatchActive: false };
+        }
+        return {
+          ...tab,
+          notice: null,
+          externalBatchActive: false,
+          externalUpdateCount: 0,
+          lastStepSnapshot: null,
+        };
+      }),
     }));
   },
 
@@ -1712,6 +1847,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         isDirectory ? isSubPath(path, tab.path) : pathKey(tab.path) === key;
       const removed = state.tabs.filter(matchesTab);
       const tabs = state.tabs.filter((tab) => !matchesTab(tab));
+      for (const tab of removed) reloadSeqByTab.delete(tab.id);
       const roots = state.roots.filter((root) =>
         isDirectory ? !isSubPath(path, root) : pathKey(root) !== key,
       );

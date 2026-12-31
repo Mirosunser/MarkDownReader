@@ -179,6 +179,8 @@ export interface UpdateNotice {
   kind: UpdateNoticeKind;
   added: number;
   removed: number;
+  /** Number of external reload rounds merged into this unread update batch. */
+  count?: number;
   message?: string;
   /** Optional alternative diff shown by the "查看 Diff" action on conflict. */
   diffBefore?: string;
@@ -209,6 +211,12 @@ export interface Tab {
   size: number;
   mtimeMs: number;
   prevSnapshot: string | null;
+  /** Whether the current unread external-update batch is still accumulating. */
+  externalBatchActive: boolean;
+  /** Content immediately before the latest external step (for "last step" diff). */
+  lastStepSnapshot: string | null;
+  /** Number of external reload rounds in the current batch (0 when inactive). */
+  externalUpdateCount: number;
   pendingExternal?: PendingExternal | null;
   notice?: UpdateNotice | null;
   missing?: boolean;
