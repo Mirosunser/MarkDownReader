@@ -21,14 +21,24 @@ import {
   FileText,
 } from 'lucide-react';
 import { ReaderView } from './ReaderView';
-import { EditorView } from './EditorView';
-import { DiffView } from './DiffView';
 import { DocumentFindBar } from './DocumentFindBar';
 import { UpdateBanner } from './UpdateBanner';
 import { StatusBar } from './StatusBar';
-import { useAppStore, isTabDirty, selectActiveTab, tabsForRoot } from '../state/useAppStore';
+import {
+  useAppStore,
+  isTabDirty,
+  isTabLoaded,
+  selectActiveTab,
+  tabsForRoot,
+} from '../state/useAppStore';
 import type { Tab, ViewMode } from '../types';
 
+const EditorView = lazy(() =>
+  import('./EditorView').then((module) => ({ default: module.EditorView })),
+);
+const DiffView = lazy(() =>
+  import('./DiffView').then((module) => ({ default: module.DiffView })),
+);
 const MindMapOutlinerView = lazy(() => import('./MindMapOutlinerView'));
 
 const MODES: Array<{ mode: ViewMode; label: string; title: string }> = [
@@ -516,28 +526,43 @@ export function MainReadingPane({
             onQuickOpen={() => useAppStore.getState().setQuickOpenOpen(true)}
             onNewMindMap={onNewMindMap}
           />
+        ) : !isTabLoaded(activeTab) || activeTab.loading ? (
+          <PaneLoading
+            label={
+              activeTab.missing && !activeTab.loading
+                ? '文件不存在或已被移动。'
+                : '正在载入文档…'
+            }
+            spinner={activeTab.loading || !activeTab.missing}
+          />
         ) : diffOpen ? (
-          <DiffView />
+          <Suspense fallback={<PaneLoading label="正在载入差异对比…" />}>
+            <DiffView />
+          </Suspense>
         ) : viewMode === 'reader' ? (
           <ReaderView />
         ) : viewMode === 'mindmap' ? (
-          <Suspense
-            fallback={
-              <div className="boot-status" style={{ padding: '48px', justifyContent: 'center' }}>
-                <LoaderCircle size={18} className="spin" />
-                正在载入大纲与思维导图…
-              </div>
-            }
-          >
+          <Suspense fallback={<PaneLoading label="正在载入大纲与思维导图…" />}>
             <MindMapOutlinerView />
           </Suspense>
         ) : (
-          <EditorView />
+          <Suspense fallback={<PaneLoading label="正在载入编辑器…" />}>
+            <EditorView />
+          </Suspense>
         )}
       </div>
       {activeTab && !diffOpen && <UpdateBanner />}
       <StatusBar />
     </main>
+  );
+}
+
+function PaneLoading({ label, spinner = true }: { label: string; spinner?: boolean }) {
+  return (
+    <div className="boot-status" style={{ padding: '48px', justifyContent: 'center' }}>
+      {spinner && <LoaderCircle size={18} className="spin" />}
+      {label}
+    </div>
   );
 }
 

@@ -11,16 +11,18 @@
     <RootNamespace>MarkDownReader.Host</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\MarkDownReader.ico</ApplicationIcon>
-    <Version>26.12.31.1357</Version>
-    <AssemblyVersion>26.12.31.1357</AssemblyVersion>
-    <FileVersion>26.12.31.1357</FileVersion>
-    <InformationalVersion>26.12.31.1357</InformationalVersion>
+    <Version>26.12.31.1512</Version>
+    <AssemblyVersion>26.12.31.1512</AssemblyVersion>
+    <FileVersion>26.12.31.1512</FileVersion>
+    <InformationalVersion>26.12.31.1512</InformationalVersion>
     <AssemblyTitle>MarkDownReader</AssemblyTitle>
     <Product>MarkDownReader</Product>
     <Description>MarkDownReader - local Markdown reading and light editing host.</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- Default keeps the single-exe embedded fallback; publish can opt out with -p:EmbedFrontend=false. -->
+    <EmbedFrontend Condition="'$(EmbedFrontend)' == ''">true</EmbedFrontend>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
 
@@ -41,7 +43,7 @@
       "EmbeddedApp/<relative path>" (RecursiveDir uses a backslash on Windows, which
       EmbeddedAppHandler normalizes). Both item types are globs: an empty wwwroot still compiles.
     -->
-    <EmbeddedResource Include="wwwroot\**\*">
+    <EmbeddedResource Include="wwwroot\**\*" Condition="'$(EmbedFrontend)' == 'true'">
       <LogicalName>EmbeddedApp/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
       <WithCulture>false</WithCulture>
     </EmbeddedResource>

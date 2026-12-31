@@ -10,6 +10,10 @@ namespace MarkDownReader.Host.Services;
 public interface IHostActions
 {
     void ApplyTheme(string theme);
+    /// <summary>Normalized theme currently applied to the native host ("dark" / "light" / "sepia").</summary>
+    string CurrentTheme { get; }
+    /// <summary>First UI-ready report from the page; the window logs one end-to-end startup summary.</summary>
+    void ReportUiReady(double? frontendInitMs);
     /// <summary>Actual system Acrylic state after startup and the latest glass / theme change.</summary>
     bool AcrylicEnabled { get; }
     /// <summary>Apply the glass setting immediately and return the resulting glass + Acrylic state.</summary>
@@ -30,6 +34,11 @@ public interface IHostActions
 /// <summary>Result of app.setGlassEnabled: the persisted switch plus the real Acrylic state.</summary>
 public sealed record GlassToggleResult(bool Enabled, bool AcrylicEnabled);
 
+/// <summary>First-screen data warmed in the background before app.getInit replies.</summary>
+public sealed record InitPrewarmResult(
+    IReadOnlyList<ReadFileResult> PreloadedFiles,
+    IReadOnlyList<WallpaperItem>? Wallpapers);
+
 /// <summary>
 /// JSON-RPC style router for WebView2 WebMessageReceived. Requests are dispatched on the thread
 /// pool; UI actions are marshalled back to the WPF Dispatcher. Responses and push events are
@@ -47,6 +56,7 @@ public sealed class BridgeRouter : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly Action<string> _postJson;
     private readonly IReadOnlyList<InitialPathInfo> _initialPaths;
+    private readonly Task<InitPrewarmResult> _initPrewarmTask;
     private readonly CancellationTokenSource _lifetime = new();
     private int _disposed;
 
@@ -59,7 +69,8 @@ public sealed class BridgeRouter : IDisposable
         IHostActions actions,
         Dispatcher dispatcher,
         Action<string> postJson,
-        IReadOnlyList<InitialPathInfo> initialPaths)
+        IReadOnlyList<InitialPathInfo> initialPaths,
+        Task<InitPrewarmResult> initPrewarmTask)
     {
         _state = state ?? throw new ArgumentNullException(nameof(state));
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
@@ -70,6 +81,7 @@ public sealed class BridgeRouter : IDisposable
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         _postJson = postJson ?? throw new ArgumentNullException(nameof(postJson));
         _initialPaths = initialPaths ?? Array.Empty<InitialPathInfo>();
+        _initPrewarmTask = initPrewarmTask ?? throw new ArgumentNullException(nameof(initPrewarmTask));
 
         // fs:changed push events originate from FileSystemWatcher threads; EmitEvent marshals them.
         _watcher.SetEmitter(payload => EmitEvent("fs:changed", payload));
@@ -198,12 +210,25 @@ public sealed class BridgeRouter : IDisposable
             // ---------------------------------------------------------- app
             case "app.getInit":
             {
+                InitPrewarmResult prewarm;
+                try
+                {
+                    prewarm = await _initPrewarmTask.ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    HostLog.Warn("First-screen prewarm failed; returning an empty preload. " + ex.Message);
+                    prewarm = new InitPrewarmResult(Array.Empty<ReadFileResult>(), null);
+                }
                 return new
                 {
                     InitialPaths = _initialPaths,
                     State = _state.GetSnapshot(),
                     AcrylicEnabled = _actions.AcrylicEnabled,
                     SystemTheme = ReadSystemTheme(),
+                    PreloadedFiles = prewarm.PreloadedFiles,
+                    Wallpapers = prewarm.Wallpapers,
+                    HostTheme = _actions.CurrentTheme,
                 };
             }
 
@@ -212,6 +237,17 @@ public sealed class BridgeRouter : IDisposable
                 // HKCU\...\Themes\Personalize\AppsUseLightTheme: 0 = dark, non-zero = light.
                 // Any failure defaults to dark so the page never gets an unusable value.
                 return ReadSystemTheme();
+            }
+
+            case "app.reportStartupMetrics":
+            {
+                var initMs = ReadOptionalNumber(p, "initMs");
+                // tabCount / preloadedHit are optional forward-compatible diagnostics; accept and
+                // ignore unknown light fields so older/newer page builds remain compatible.
+                _ = p.GetElement("tabCount");
+                _ = p.GetElement("preloadedHit");
+                await _dispatcher.InvokeAsync(() => _actions.ReportUiReady(initMs)).Task.ConfigureAwait(false);
+                return true;
             }
 
             case "state.save":
@@ -506,6 +542,14 @@ public sealed class BridgeRouter : IDisposable
         {
             throw new BridgeException("IO_ERROR", "无法使用系统默认程序打开链接：" + ex.Message, ex);
         }
+    }
+
+    /// <summary>Read an optional finite JSON number without failing telemetry on bad input.</summary>
+    private static double? ReadOptionalNumber(JsonParams p, string name)
+    {
+        var element = p.GetElement(name);
+        if (element == null || element.Value.ValueKind != JsonValueKind.Number) return null;
+        return element.Value.TryGetDouble(out var number) && double.IsFinite(number) ? number : null;
     }
 
     /// <summary>Current Windows app theme from HKCU\...\Themes\Personalize\AppsUseLightTheme; default "dark".</summary>

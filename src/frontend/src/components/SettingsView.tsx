@@ -1,3 +1,4 @@
+import '../styles/settings.css';
 import { useEffect, useMemo } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import {
@@ -151,7 +152,6 @@ export function SettingsView() {
   const setOnlyMarkdown = useAppStore((state) => state.setOnlyMarkdown);
   const importWallpaper = useAppStore((state) => state.importWallpaper);
   const deleteWallpaper = useAppStore((state) => state.deleteWallpaper);
-  const refreshWallpapers = useAppStore((state) => state.refreshWallpapers);
 
   const categoryMeta = SETTINGS_CATEGORIES.find((item) => item.id === category) ?? SETTINGS_CATEGORIES[0];
   const scheme = schemeFor(appearance.colorSchemeId);
@@ -165,10 +165,6 @@ export function SettingsView() {
   const update = (patch: Partial<AppearanceSettings>) => {
     void updateAppearance(patch);
   };
-
-  useEffect(() => {
-    void refreshWallpapers();
-  }, [refreshWallpapers]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

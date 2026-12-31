@@ -48,7 +48,7 @@ public sealed class EmbeddedAppHandler
     public IReadOnlyCollection<string> ResourcePaths => _manifestByPath.Keys;
 
     /// <summary>
-    /// Build the WebView2 response for an https://app.local/... request. Never throws; failures
+    /// Build the WebView2 response for an https://appassets.example/... request. Never throws; failures
     /// become a 404 response (or null only when WebView2 itself cannot create a response).
     /// </summary>
     public CoreWebView2WebResourceResponse? CreateResponse(Uri? requestUri)

@@ -1,8 +1,21 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Plus } from 'lucide-react';
-import { renderMarkdown, renderMarkdownBlocks } from '../markdown/renderer';
-import { renderMermaidBlocks } from '../markdown/mermaidRunner';
-import { MermaidModal } from './MermaidModal';
+import {
+  hydrateHighlightIn,
+  hydrateMathIn,
+  renderMarkdown,
+  renderMarkdownBlocks,
+} from '../markdown/renderer';
 import { useMarkdownLinks } from './useMarkdownLinks';
 import { selectActiveTab, useAppStore } from '../state/useAppStore';
 import type { MarkdownBlockKind, RenderedBlock, Theme } from '../types';
@@ -10,6 +23,10 @@ import { copyText } from '../utils/clipboard';
 import { scrollToAnchorIn } from '../utils/dom';
 import { pathKey } from '../utils/path';
 import { replaceLineSlice, toggleTaskCheckboxAt } from '../utils/sourceBlocks';
+
+const MermaidModalLazy = lazy(() =>
+  import('./MermaidModal').then((module) => ({ default: module.MermaidModal })),
+);
 
 const KIND_LABELS: Record<MarkdownBlockKind, string> = {
   frontmatter: 'YAML',
@@ -32,6 +49,18 @@ interface ActiveRowEdit {
   startLine: number;
   endLine: number;
   draft: string;
+}
+
+function markMermaidLoadFailure(container: HTMLElement): void {
+  container.querySelectorAll<HTMLElement>('.mermaid-block').forEach((block) => {
+    if (block.dataset.mermaidState === 'done') return;
+    block.dataset.mermaidState = 'error';
+    const errorElement = block.querySelector<HTMLElement>('.mermaid-error');
+    if (errorElement) {
+      errorElement.hidden = false;
+      errorElement.textContent = 'Mermaid 渲染失败：无法加载渲染器';
+    }
+  });
 }
 
 interface ParallelPreviewCellProps {
@@ -59,15 +88,36 @@ const ParallelPreviewCell = memo(function ParallelPreviewCell({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    let cancelled = false;
     if (el.querySelector('.mermaid-block')) {
-      void renderMermaidBlocks(el, theme).catch((error) => {
-        console.error('Mermaid renderer failed', error);
+      void import('../markdown/mermaidRunner')
+        .then(({ renderMermaidBlocks }) => {
+          if (cancelled) return;
+          return renderMermaidBlocks(el, theme);
+        })
+        .catch((error) => {
+          if (cancelled) return;
+          console.error('Mermaid renderer failed', error);
+          markMermaidLoadFailure(el);
+        });
+    }
+    if (el.querySelector('.math-pending')) {
+      void hydrateMathIn(el).catch((error) => {
+        console.error('KaTeX renderer failed', error);
+      });
+    }
+    if (el.querySelector('code[data-highlight-pending="true"]')) {
+      void hydrateHighlightIn(el).catch((error) => {
+        console.error('highlight.js renderer failed', error);
       });
     }
     const boxes = el.querySelectorAll<HTMLInputElement>('input.task-list-item-checkbox');
     boxes.forEach((box) => {
       box.disabled = Boolean(readonly);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [html, theme, readonly]);
 
   async function handleClick(event: React.MouseEvent<HTMLDivElement>) {
@@ -635,12 +685,14 @@ export function ParallelSplitView() {
       </div>
 
       {mermaid && (
-        <MermaidModal
-          svg={mermaid.svg}
-          source={mermaid.source}
-          theme={theme}
-          onClose={() => setMermaid(null)}
-        />
+        <Suspense fallback={null}>
+          <MermaidModalLazy
+            svg={mermaid.svg}
+            source={mermaid.source}
+            theme={theme}
+            onClose={() => setMermaid(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

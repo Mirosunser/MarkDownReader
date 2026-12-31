@@ -94,10 +94,10 @@ public sealed class FileService
         var directories = new List<FileNode>();
         var files = new List<FileNode>();
 
-        List<string> entries;
+        List<FileSystemInfo> entries;
         try
         {
-            entries = Directory.EnumerateFileSystemEntries(dir).ToList();
+            entries = new DirectoryInfo(dir).EnumerateFileSystemInfos().ToList();
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
         {
@@ -109,12 +109,12 @@ public sealed class FileService
             ct.ThrowIfCancellationRequested();
 
             string name;
-            try { name = Path.GetFileName(entry); }
+            try { name = entry.Name; }
             catch { continue; }
             if (string.IsNullOrEmpty(name)) continue;
 
             FileAttributes attributes;
-            try { attributes = File.GetAttributes(entry); }
+            try { attributes = entry.Attributes; }
             catch { continue; }
 
             if ((attributes & FileAttributes.ReparsePoint) != 0) continue; // never list or traverse symlinks/junctions
@@ -124,7 +124,7 @@ public sealed class FileService
                 if (FsUtil.IgnoredDirNames.Contains(name)) continue;
 
                 string subPath;
-                try { subPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry)); }
+                try { subPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry.FullName)); }
                 catch { continue; }
 
                 var children = BuildDirectoryChildren(subPath, onlyMarkdown, ct);
@@ -133,7 +133,7 @@ public sealed class FileService
                 long? dirMtimeMs = null;
                 try
                 {
-                    dirMtimeMs = new DateTimeOffset(new DirectoryInfo(entry).LastWriteTimeUtc)
+                    dirMtimeMs = new DateTimeOffset(entry.LastWriteTimeUtc)
                         .ToUnixTimeMilliseconds();
                 }
                 catch
@@ -155,15 +155,14 @@ public sealed class FileService
             {
                 var extension = Path.GetExtension(name);
                 if (onlyMarkdown && !FsUtil.TextExtensions.Contains(extension)) continue;
+                if (entry is not FileInfo fileInfo) continue;
 
                 long size;
                 long mtimeMs;
                 try
                 {
-                    var info = new FileInfo(entry);
-                    if (!info.Exists) continue;
-                    size = info.Length;
-                    mtimeMs = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds();
+                    size = fileInfo.Length;
+                    mtimeMs = new DateTimeOffset(fileInfo.LastWriteTimeUtc).ToUnixTimeMilliseconds();
                 }
                 catch
                 {
@@ -171,7 +170,7 @@ public sealed class FileService
                 }
 
                 string filePath;
-                try { filePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry)); }
+                try { filePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry.FullName)); }
                 catch { continue; }
 
                 files.Add(new FileNode

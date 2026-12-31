@@ -20,9 +20,7 @@ import type {
 } from 'markdown-it';
 import footnote from 'markdown-it-footnote';
 import taskLists from 'markdown-it-task-lists';
-import hljs from 'highlight.js/lib/common';
-import katex from 'katex';
-import 'katex/dist/katex.min.css';
+import type HighlightJs from 'highlight.js/lib/common';
 import { parse as parseYaml } from 'yaml';
 import type {
   Heading,
@@ -420,7 +418,43 @@ function githubAlertsRule(state: StateCore): void {
 /* Math (KaTeX)                                                                */
 /* -------------------------------------------------------------------------- */
 
-function renderKatex(tex: string, displayMode: boolean): string {
+type KatexApi = (typeof import('katex'))['default'];
+
+let katexRuntime: KatexApi | null = null;
+let katexLoadPromise: Promise<KatexApi> | null = null;
+
+/**
+ * Load KaTeX and its stylesheet once, on the first document that actually needs
+ * math. Documents without formulas never download the KaTeX chunk or fonts.
+ */
+export function ensureKatexLoaded(): Promise<KatexApi> {
+  if (katexRuntime) return Promise.resolve(katexRuntime);
+  if (!katexLoadPromise) {
+    katexLoadPromise = Promise.all([
+      import('katex'),
+      import('katex/dist/katex.min.css'),
+    ])
+      .then(([module]) => {
+        katexRuntime = module.default;
+        return katexRuntime;
+      })
+      .catch((error) => {
+        // Allow a later document/view to retry after a transient chunk-load failure.
+        katexLoadPromise = null;
+        throw error;
+      });
+  }
+  return katexLoadPromise;
+}
+
+function renderPendingMath(tex: string, displayMode: boolean): string {
+  return (
+    `<span class="math-pending${displayMode ? ' math-pending-display' : ''}" ` +
+    `data-math-display="${displayMode ? 'true' : 'false'}">${escapeHtml(tex)}</span>`
+  );
+}
+
+function renderKatexLoaded(katex: KatexApi, tex: string, displayMode: boolean): string {
   try {
     return katex.renderToString(tex, {
       displayMode,
@@ -438,6 +472,45 @@ function renderKatex(tex: string, displayMode: boolean): string {
       `<span class="katex-error" title="${escapeHtml(message)}">${escapeHtml(tex)}</span>` +
       `<span class="math-error-message">KaTeX 渲染失败：${escapeHtml(message)}</span>`
     );
+  }
+}
+
+function renderKatex(tex: string, displayMode: boolean): string {
+  if (!katexRuntime) return renderPendingMath(tex, displayMode);
+  return renderKatexLoaded(katexRuntime, tex, displayMode);
+}
+
+/**
+ * Render the `.math-pending` placeholders inside `container` in place. Once the
+ * shared KaTeX chunk is loaded, subsequent `renderMarkdown` calls emit real
+ * KaTeX synchronously (no placeholder and no flicker).
+ */
+export async function hydrateMathIn(container: HTMLElement): Promise<void> {
+  if (!container) return;
+  const pending = Array.from(container.querySelectorAll<HTMLElement>('.math-pending'));
+  if (pending.length === 0) return;
+
+  let katex: KatexApi;
+  try {
+    katex = await ensureKatexLoaded();
+  } catch (error) {
+    const message = `KaTeX 加载失败：${errorMessage(error)}`;
+    for (const placeholder of pending) {
+      if (!container.contains(placeholder)) continue;
+      const tex = placeholder.textContent ?? '';
+      placeholder.outerHTML =
+        `<span class="katex-error" title="${escapeHtml(message)}">${escapeHtml(tex)}</span>` +
+        `<span class="math-error-message">${escapeHtml(message)}</span>`;
+    }
+    return;
+  }
+
+  for (const placeholder of pending) {
+    // A tab switch / re-render during the async load may have replaced this DOM.
+    if (!container.contains(placeholder)) continue;
+    const tex = placeholder.textContent ?? '';
+    const displayMode = placeholder.dataset.mathDisplay === 'true';
+    placeholder.outerHTML = renderKatexLoaded(katex, tex, displayMode);
   }
 }
 
@@ -607,6 +680,8 @@ interface CodeBlockParts {
   codeClass: string;
   /** Already-escaped / highlighted inner HTML. */
   innerHtml: string;
+  /** Optional extra attributes (already escaped) on the inner <code> element. */
+  codeAttrs?: string;
   /** Optional 0-based source line range [start, end). */
   map?: [number, number] | null;
 }
@@ -616,13 +691,88 @@ function wrapCodeBlock(parts: CodeBlockParts): string {
     `<div class="code-block" data-lang="${escapeHtml(parts.dataLang)}"${sourceRangeAttrs(parts.map)}>` +
     `<div class="code-header"><span class="code-lang">${escapeHtml(parts.label)}</span>` +
     `<button type="button" class="code-copy">复制代码</button></div>` +
-    `<pre><code class="${escapeHtml(parts.codeClass)}">${parts.innerHtml}</code></pre></div>\n`
+    `<pre><code class="${escapeHtml(parts.codeClass)}"${parts.codeAttrs ?? ''}>${parts.innerHtml}</code></pre></div>\n`
   );
 }
 
 function normalizeFenceLanguage(info: string): string {
   const first = info.trim().split(/\s+/)[0] ?? '';
   return first.toLowerCase();
+}
+
+type HighlightApi = typeof HighlightJs;
+
+let highlightRuntime: HighlightApi | null = null;
+let highlightLoadPromise: Promise<HighlightApi> | null = null;
+
+/** Load highlight.js/common once, only when a fenced code block has a language. */
+function ensureHighlightLoaded(): Promise<HighlightApi> {
+  if (highlightRuntime) return Promise.resolve(highlightRuntime);
+  if (!highlightLoadPromise) {
+    highlightLoadPromise = import('highlight.js/lib/common')
+      .then((module) => {
+        highlightRuntime = module.default;
+        return highlightRuntime;
+      })
+      .catch((error) => {
+        highlightLoadPromise = null;
+        throw error;
+      });
+  }
+  return highlightLoadPromise;
+}
+
+function renderHighlightPending(code: string, lang: string, map?: [number, number] | null): string {
+  return wrapCodeBlock({
+    label: lang,
+    dataLang: lang,
+    codeClass: `hljs language-${lang}`,
+    innerHtml: escapeHtml(code),
+    codeAttrs: ` data-highlight-pending="true" data-highlight-lang="${escapeHtml(lang)}"`,
+    map,
+  });
+}
+
+/**
+ * Highlight `.hljs[data-highlight-pending]` code blocks in place once the
+ * highlight.js/common chunk is available. Unknown languages simply keep their
+ * safe escaped text, exactly like the synchronous path.
+ */
+export async function hydrateHighlightIn(container: HTMLElement): Promise<void> {
+  if (!container) return;
+  const pending = Array.from(
+    container.querySelectorAll<HTMLElement>('code[data-highlight-pending="true"]'),
+  );
+  if (pending.length === 0) return;
+
+  let runtime: HighlightApi;
+  try {
+    runtime = await ensureHighlightLoaded();
+  } catch (error) {
+    // Let PDF export / placeholder waits finish even if the optional chunk failed.
+    for (const code of pending) {
+      if (container.contains(code)) delete code.dataset.highlightPending;
+    }
+    throw error;
+  }
+
+  for (const code of pending) {
+    if (!container.contains(code)) continue;
+    const lang = code.dataset.highlightLang ?? '';
+    const source = code.textContent ?? '';
+    if (lang && runtime.getLanguage(lang)) {
+      try {
+        code.innerHTML = runtime.highlight(source, {
+          language: lang,
+          ignoreIllegals: true,
+        }).value;
+      } catch {
+        // Keep the escaped plain source if highlighting unexpectedly fails.
+      }
+    }
+    delete code.dataset.highlightPending;
+    delete code.dataset.highlightLang;
+  }
 }
 
 function renderHighlightedFence(code: string, lang: string, map?: [number, number] | null): string {
@@ -638,9 +788,14 @@ function renderHighlightedFence(code: string, lang: string, map?: [number, numbe
     });
   }
 
-  if (hljs.getLanguage(lang)) {
+  if (!highlightRuntime) return renderHighlightPending(code, lang, map);
+
+  if (highlightRuntime.getLanguage(lang)) {
     try {
-      const highlighted = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
+      const highlighted = highlightRuntime.highlight(code, {
+        language: lang,
+        ignoreIllegals: true,
+      }).value;
       return wrapCodeBlock({
         label: lang,
         dataLang: lang,

@@ -1,4 +1,4 @@
-import { selectActiveTab, isTabDirty, useAppStore } from '../state/useAppStore';
+import { selectActiveTab, isTabDirty, isTabLoaded, useAppStore } from '../state/useAppStore';
 import { copyText } from '../utils/clipboard';
 
 function encodingLabel(encoding: string): string {
@@ -12,8 +12,9 @@ export function StatusBar() {
   const fontSize = useAppStore((state) => state.fontSize);
   const showToast = useAppStore((state) => state.showToast);
   const dirty = isTabDirty(tab);
-  const lines = tab ? tab.content.split('\n').length : 0;
-  const characters = tab ? tab.content.replace(/\s/g, '').length : 0;
+  const loaded = Boolean(tab && isTabLoaded(tab) && !tab.loading);
+  const lines = loaded && tab ? tab.content.split('\n').length : 0;
+  const characters = loaded && tab ? tab.content.replace(/\s/g, '').length : 0;
 
   return (
     <footer className="statusbar">
@@ -39,7 +40,7 @@ export function StatusBar() {
         )}
       </div>
       <div className="status-right">
-        {tab && (
+        {tab && loaded && (
           <>
             <span className={`status-chip status-save-state${dirty ? ' dirty' : ''}`}>
               {dirty ? '未保存' : '已同步'}
@@ -49,6 +50,11 @@ export function StatusBar() {
             <span className="status-chip">{lines} 行</span>
             <span className="status-chip">{characters} 字</span>
           </>
+        )}
+        {tab && !loaded && (
+          <span className={`status-chip${tab.missing ? ' status-missing' : ''}`}>
+            {tab.missing ? '文件不可用' : '载入中…'}
+          </span>
         )}
         <span className="status-chip">字号 {fontSize}px</span>
         <span className="status-chip status-offline">离线</span>

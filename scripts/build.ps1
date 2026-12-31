@@ -9,7 +9,7 @@
       2. pnpm --dir src\frontend exec tsc --noEmit
       3. pnpm --dir src\frontend build          (writes src\MarkDownReader.Host\wwwroot)
       4. dotnet build src\MarkDownReader.Host\MarkDownReader.Host.csproj -c Release
-      5. (only with -Publish) dotnet publish ... -c Release --no-self-contained -o publish\
+      5. (only with -Publish) dotnet publish ... -c Release -r win-x64 --no-self-contained -p:PublishReadyToRun=true -o publish\
 
     The frontend is always built before the host, so the host embeds the latest wwwroot.
 
@@ -21,8 +21,8 @@
     still type-checks nothing; only use it when wwwroot is already built.
 
 .PARAMETER Publish
-    After a successful Release build, also publish a framework-dependent package to
-    <repo>\publish (dotnet publish --no-self-contained) and verify MarkDownReader.exe,
+    After a successful Release build, also publish a framework-dependent win-x64 package to
+    <repo>\publish (dotnet publish --no-self-contained -p:PublishReadyToRun=true) and verify MarkDownReader.exe,
     MarkDownReader.dll and wwwroot\index.html are present. Without this switch no
     publish is performed.
 
@@ -129,8 +129,11 @@ try {
     Invoke-Native -FilePath $dotnet -Arguments @('build', $hostProject, '-c', 'Release') -Description 'dotnet build'
 
     if ($Publish) {
-        Write-Step 'Publishing .NET host: dotnet publish -c Release --no-self-contained -o publish'
-        Invoke-Native -FilePath $dotnet -Arguments @('publish', $hostProject, '-c', 'Release', '--no-self-contained', '-o', $publishDir) -Description 'dotnet publish'
+        Write-Step 'Publishing .NET host: dotnet publish -c Release -r win-x64 --no-self-contained -p:PublishReadyToRun=true -o publish'
+        Invoke-Native -FilePath $dotnet -Arguments @(
+            'publish', $hostProject, '-c', 'Release', '-r', 'win-x64',
+            '--no-self-contained', '-p:PublishReadyToRun=true', '-o', $publishDir
+        ) -Description 'dotnet publish'
 
         if (-not (Test-Path -LiteralPath $publishExe -PathType Leaf)) {
             throw "Publish output is incomplete: MarkDownReader.exe was not found in $publishDir."

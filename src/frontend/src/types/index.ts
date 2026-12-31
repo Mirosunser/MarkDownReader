@@ -115,6 +115,12 @@ export interface AppInitResult {
   acrylicEnabled?: boolean;
   /** Current Windows app theme (AppsUseLightTheme), used by the "system" appearance mode. */
   systemTheme?: Theme;
+  /** First-screen files prewarmed by the host; older hosts omit this field. */
+  preloadedFiles?: ReadFileResult[];
+  /** Wallpaper list prewarmed only when the persisted appearance uses a custom background. */
+  wallpapers?: WallpaperItem[] | null;
+  /** Normalized theme currently applied by the native host. */
+  hostTheme?: Theme;
 }
 
 export interface AppearanceSettings {
@@ -220,6 +226,10 @@ export interface Tab {
   pendingExternal?: PendingExternal | null;
   notice?: UpdateNotice | null;
   missing?: boolean;
+  /** False for a metadata-only placeholder restored at startup; omitted/true means hydrated. */
+  loaded?: boolean;
+  /** True while ensureTabLoaded is reading a placeholder from disk. */
+  loading?: boolean;
   savedAt?: number;
 }
 

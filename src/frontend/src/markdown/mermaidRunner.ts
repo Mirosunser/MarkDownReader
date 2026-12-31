@@ -12,8 +12,30 @@
  * results are only written when the block is still the current one (and still
  * attached, for containers that were attached when rendering started).
  */
-import mermaid from 'mermaid';
+import type mermaid from 'mermaid';
 import type { Theme } from '../types';
+
+type MermaidApi = typeof mermaid;
+
+let mermaidRuntime: MermaidApi | null = null;
+let mermaidLoadPromise: Promise<MermaidApi> | null = null;
+
+/** Load the Mermaid package once, only after a real `.mermaid-block` asked for a render. */
+function ensureMermaidLoaded(): Promise<MermaidApi> {
+  if (mermaidRuntime) return Promise.resolve(mermaidRuntime);
+  if (!mermaidLoadPromise) {
+    mermaidLoadPromise = import('mermaid')
+      .then((module) => {
+        mermaidRuntime = module.default;
+        return mermaidRuntime;
+      })
+      .catch((error) => {
+        mermaidLoadPromise = null;
+        throw error;
+      });
+  }
+  return mermaidLoadPromise;
+}
 
 /** Mirrors `--font-ui` in theme.css so labels match the rest of the reader. */
 const MERMAID_FONT_FAMILY =
@@ -53,7 +75,7 @@ function createRenderId(base: string): string {
   return `mmd-${sanitizeId(base)}-${Date.now().toString(36)}-${renderCounter}-${random}`;
 }
 
-function initializeMermaid(theme: Theme): void {
+function initializeMermaid(mermaid: MermaidApi, theme: Theme): void {
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
@@ -117,7 +139,8 @@ export function renderMermaidSvg(source: string, id: string, theme: Theme): Prom
     if (!source || !source.trim()) {
       throw new Error('图表源码为空');
     }
-    initializeMermaid(theme);
+    const mermaid = await ensureMermaidLoaded();
+    initializeMermaid(mermaid, theme);
     try {
       const result = await mermaid.render(renderId, source);
       if (!result || typeof result.svg !== 'string' || !result.svg) {

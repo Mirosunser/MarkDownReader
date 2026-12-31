@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { EditorState, Transaction } from '@codemirror/state';
 import {
   drawSelection,
@@ -20,15 +20,18 @@ import { markdown } from '@codemirror/lang-markdown';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { MarkdownContent } from './MarkdownContent';
-import { MermaidModal } from './MermaidModal';
 import { ParallelSplitView } from './ParallelSplitView';
 import { useMarkdownLinks } from './useMarkdownLinks';
 import { renderMarkdown } from '../markdown/renderer';
-import { selectActiveTab, useAppStore } from '../state/useAppStore';
+import { isTabLoaded, selectActiveTab, useAppStore } from '../state/useAppStore';
 import type { Theme } from '../types';
 import { scrollToAnchorIn } from '../utils/dom';
 import { pathKey } from '../utils/path';
 import { syncEditorToPreview, syncPreviewToEditor } from '../utils/splitScrollSync';
+
+const MermaidModalLazy = lazy(() =>
+  import('./MermaidModal').then((module) => ({ default: module.MermaidModal })),
+);
 
 function makeEditorTheme(theme: Theme) {
   return CodeMirrorView.theme(
@@ -126,7 +129,7 @@ export function EditorView() {
   useEffect(() => {
     if (isParallelSplit) return;
     const host = editorHostRef.current;
-    if (!host || !tab) return;
+    if (!host || !tab || !isTabLoaded(tab) || tab.loading) return;
     const tabId = tab.id;
     const state = EditorState.create({
       doc: tab.content,
@@ -171,7 +174,7 @@ export function EditorView() {
       view.destroy();
       if (editorViewRef.current === view) editorViewRef.current = null;
     };
-  }, [tab?.id, theme, isParallelSplit]);
+  }, [tab?.id, tab?.loaded, tab?.loading, theme, isParallelSplit]);
 
   // Open CodeMirror's native search & replace panel when triggered from Ctrl+F or toolbar.
   useEffect(() => {
@@ -289,7 +292,7 @@ export function EditorView() {
 
   // Keep the outline useful even in source-only mode.
   useEffect(() => {
-    if (viewMode !== 'source' || !tab) return;
+    if (viewMode !== 'source' || !tab || !isTabLoaded(tab) || tab.loading) return;
     const timer = window.setTimeout(() => {
       try {
         const result = renderMarkdown(tab.content, { filePath: tab.path });
@@ -305,7 +308,8 @@ export function EditorView() {
     setMermaid(null);
   }, [tab?.id]);
 
-  if (!tab) return null;
+  // The wrapper shows the loading state; never initialize an empty CodeMirror for a placeholder.
+  if (!tab || !isTabLoaded(tab) || tab.loading) return null;
 
   return (
     <div className="editor-view-container">
@@ -336,12 +340,14 @@ export function EditorView() {
             </>
           )}
           {mermaid && (
-            <MermaidModal
-              svg={mermaid.svg}
-              source={mermaid.source}
-              theme={theme}
-              onClose={() => setMermaid(null)}
-            />
+            <Suspense fallback={null}>
+              <MermaidModalLazy
+                svg={mermaid.svg}
+                source={mermaid.source}
+                theme={theme}
+                onClose={() => setMermaid(null)}
+              />
+            </Suspense>
           )}
         </div>
       )}

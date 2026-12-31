@@ -944,7 +944,7 @@ html[data-theme='sepia'] .markdown-body .task-list-item-checkbox:checked {
 }
 
 /* --------------------------------------------------------------------------
-   KaTeX (CSS + fonts are imported by renderer.ts, fully offline)
+   KaTeX (CSS + fonts are loaded on demand by renderer.ts, fully offline)
    -------------------------------------------------------------------------- */
 .markdown-body .katex {
   font-size: 1.08em;
@@ -984,6 +984,21 @@ html[data-theme='sepia'] .markdown-body .task-list-item-checkbox:checked {
 
 .markdown-body .math-inline .katex {
   font-size: 1.08em;
+}
+
+.markdown-body .math-pending {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  opacity: 0.82;
+  white-space: pre-wrap;
+}
+
+.markdown-body .math-pending-display {
+  display: block;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
 }
 
 .markdown-body .katex-error {

@@ -1,17 +1,29 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, LoaderCircle, X } from 'lucide-react';
 import { invoke } from './bridge/host';
-import { QuickOpenModal } from './components/QuickOpenModal';
 import { ConfirmDialog } from './components/Modal';
 import { BackgroundLayer } from './components/BackgroundLayer';
-import { SettingsView } from './components/SettingsView';
 import { WindowTitleBar } from './components/WindowTitleBar';
 import { WorkbenchLayout } from './components/WorkbenchLayout';
 
+const SettingsViewLazy = lazy(() =>
+  import('./components/SettingsView').then((module) => ({ default: module.SettingsView })),
+);
+const QuickOpenModalLazy = lazy(() =>
+  import('./components/QuickOpenModal').then((module) => ({ default: module.QuickOpenModal })),
+);
 const NewMindMapModalLazy = lazy(() =>
   import('./components/NewMindMapModal').then((m) => ({ default: m.NewMindMapModal })),
 );
-import { flushPersistedState, isTabDirty, selectActiveTab, tabsForRoot, useAppStore } from './state/useAppStore';
+import {
+  flushPersistedState,
+  getFrontendInitMetrics,
+  isTabDirty,
+  isTabLoaded,
+  selectActiveTab,
+  tabsForRoot,
+  useAppStore,
+} from './state/useAppStore';
 import type { Tab } from './types';
 import { basename, dirname } from './utils/path';
 
@@ -33,7 +45,7 @@ async function waitForRenderReady(): Promise<void> {
   const started = performance.now();
   while (performance.now() - started < 7000) {
     const pending = document.querySelectorAll(
-      '.mermaid-block[data-mermaid-state="pending"], .mermaid-block[data-mermaid-state="rendering"]',
+      '.mermaid-block[data-mermaid-state="pending"], .mermaid-block[data-mermaid-state="rendering"], .math-pending, code[data-highlight-pending="true"]',
     );
     if (pending.length === 0) break;
     await new Promise<void>((resolve) => window.setTimeout(resolve, 60));
@@ -49,17 +61,40 @@ function App() {
   const activeTab = useAppStore(selectActiveTab);
   const exporting = useAppStore((state) => state.exporting);
   const settingsOpen = useAppStore((state) => state.settingsOpen);
+  const quickOpenOpen = useAppStore((state) => state.quickOpenOpen);
   const toasts = useAppStore((state) => state.toasts);
   const dismissToast = useAppStore((state) => state.dismissToast);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [newMindMapOpen, setNewMindMapOpen] = useState(false);
   const closingRef = useRef(false);
+  const reportedUiReadyRef = useRef(false);
 
   const dirty = isTabDirty(activeTab);
 
   useEffect(() => {
     void useAppStore.getState().init();
   }, []);
+
+  // Optional end-to-end startup telemetry: report once after the initialized UI has painted two
+  // frames. Older hosts simply reject this unknown method; never disturb rendering or startup.
+  useEffect(() => {
+    if (!initialized || initError || reportedUiReadyRef.current) return;
+    reportedUiReadyRef.current = true;
+    const state = useAppStore.getState();
+    const metrics = getFrontendInitMetrics();
+    const payload = {
+      initMs: metrics.initMs ?? undefined,
+      tabCount: state.tabs.length,
+      preloadedHit: metrics.preloadedHit,
+    };
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        void invoke('app.reportStartupMetrics', payload).catch(() => {
+          // Older host without startup telemetry: ignore silently.
+        });
+      });
+    });
+  }, [initialized, initError]);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -173,6 +208,10 @@ function App() {
     const tab = selectActiveTab(state);
     if (!tab) {
       state.showToast('没有打开的文件', 'info');
+      return;
+    }
+    if (!isTabLoaded(tab) || tab.loading) {
+      state.showToast('文件尚未载入完成，暂不能导出 PDF', 'info');
       return;
     }
     if (state.exporting) return;
@@ -468,7 +507,19 @@ function App() {
       <div className="app-shell settings-shell">
         <BackgroundLayer />
         <WindowTitleBar />
-        <SettingsView />
+        <Suspense
+          fallback={
+            <div
+              className="boot-status"
+              style={{ flex: 1, padding: '48px', justifyContent: 'center' }}
+            >
+              <LoaderCircle size={18} className="spin" />
+              正在载入设置…
+            </div>
+          }
+        >
+          <SettingsViewLazy />
+        </Suspense>
         {toastLayer}
         {confirmLayer}
       </div>
@@ -487,7 +538,11 @@ function App() {
         onExportPdf={() => void exportPdf()}
         onNewMindMap={() => setNewMindMapOpen(true)}
       />
-      <QuickOpenModal />
+      {quickOpenOpen && (
+        <Suspense fallback={null}>
+          <QuickOpenModalLazy />
+        </Suspense>
+      )}
       {exporting && (
         <div className="export-overlay" role="status">
           <LoaderCircle size={20} className="spin" />

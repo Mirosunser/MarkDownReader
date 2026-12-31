@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -20,9 +21,9 @@ namespace MarkDownReader.Host;
 
 public partial class MainWindow : Window, IHostActions
 {
-    private const string AppHostName = "app.local";
-    private const string AppStartUrl = "https://app.local/index.html";
-    private const string EmbeddedAppFilter = "https://app.local/*";
+    private const string AppHostName = "appassets.example";
+    private const string AppStartUrl = "https://appassets.example/index.html";
+    private const string EmbeddedAppFilter = "https://appassets.example/*";
 
     // DWM window attributes (see dwmapi.h).
     private const int DwmwaUseImmersiveDarkMode = 20;
@@ -40,6 +41,9 @@ public partial class MainWindow : Window, IHostActions
     private readonly WatcherService _watcher;
     private readonly WallpaperService _wallpapers;
     private readonly IReadOnlyList<InitialPathInfo> _initialPaths;
+    private readonly Task<CoreWebView2Environment> _wv2EnvironmentTask;
+    private readonly Task<InitPrewarmResult> _initPrewarmTask;
+    private readonly Stopwatch _startupWatch;
 
     private BridgeRouter? _router;
     private LocalMediaHandler? _media;
@@ -53,6 +57,10 @@ public partial class MainWindow : Window, IHostActions
     private DateTime _lastCloseRequestAtUtc = DateTime.MinValue;
     private bool _sourceInitialized;
     private string _currentTheme = "dark";
+    private string? _appliedVisualTheme;
+    private bool? _appliedVisualAcrylic;
+    private string? _appliedIconTheme;
+    private readonly Dictionary<string, BitmapFrame> _taskbarIconCache = new(StringComparer.Ordinal);
     private bool _glassEnabled = true;
     private volatile bool _acrylicActive;
     private bool _acrylicUnavailableLogged;
@@ -61,6 +69,11 @@ public partial class MainWindow : Window, IHostActions
     private bool _devServerReachable;
     private bool _devRuntimeFallbackAttempted;
     private long _lastDropTick;
+    private long? _windowShownMs;
+    private long? _wv2ReadyMs;
+    private long? _navDoneMs;
+    private bool _startupMetricsLogged;
+    private bool _startupReadyLogged;
 
     public MainWindow(
         CliOptions cli,
@@ -68,15 +81,22 @@ public partial class MainWindow : Window, IHostActions
         WorkspacePolicy policy,
         FileService files,
         WatcherService watcher,
-        IReadOnlyList<InitialPathInfo> initialPaths)
+        WallpaperService wallpapers,
+        IReadOnlyList<InitialPathInfo> initialPaths,
+        Task<CoreWebView2Environment> wv2EnvironmentTask,
+        Task<InitPrewarmResult> initPrewarmTask,
+        Stopwatch startupWatch)
     {
         _cli = cli ?? throw new ArgumentNullException(nameof(cli));
         _state = state ?? throw new ArgumentNullException(nameof(state));
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
         _files = files ?? throw new ArgumentNullException(nameof(files));
         _watcher = watcher ?? throw new ArgumentNullException(nameof(watcher));
-        _wallpapers = new WallpaperService();
+        _wallpapers = wallpapers ?? throw new ArgumentNullException(nameof(wallpapers));
         _initialPaths = initialPaths ?? Array.Empty<InitialPathInfo>();
+        _wv2EnvironmentTask = wv2EnvironmentTask ?? throw new ArgumentNullException(nameof(wv2EnvironmentTask));
+        _initPrewarmTask = initPrewarmTask ?? throw new ArgumentNullException(nameof(initPrewarmTask));
+        _startupWatch = startupWatch ?? throw new ArgumentNullException(nameof(startupWatch));
 
         InitializeComponent();
 
@@ -89,6 +109,12 @@ public partial class MainWindow : Window, IHostActions
     }
 
     // ================================================================== window lifecycle
+
+    /// <summary>Records the moment the host window became visible for the startup metrics summary.</summary>
+    public void MarkWindowShown()
+    {
+        _windowShownMs = _startupWatch.ElapsedMilliseconds;
+    }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
@@ -120,13 +146,14 @@ public partial class MainWindow : Window, IHostActions
     {
         if (_closing) return;
 
-        var userDataFolder = HostPaths.WebView2DataDirectory;
-        Directory.CreateDirectory(userDataFolder);
-        var environment = await CoreWebView2Environment.CreateAsync(null, userDataFolder, null).ConfigureAwait(true);
+        // The environment task was started in App.StartHost() before MainWindow was constructed,
+        // so it has been warming up in parallel with XAML, WPF layout, DWM and Acrylic setup.
+        var environment = await _wv2EnvironmentTask.ConfigureAwait(true);
         if (_closing) return;
 
         await WebView.EnsureCoreWebView2Async(environment).ConfigureAwait(true);
         if (_closing) return;
+        _wv2ReadyMs = _startupWatch.ElapsedMilliseconds;
 
         var core = WebView.CoreWebView2;
         if (core == null)
@@ -155,7 +182,7 @@ public partial class MainWindow : Window, IHostActions
 
         if (source == "embedded")
         {
-            // No disk wwwroot => serve every https://app.local/* request (HTML, JS/CSS chunks,
+            // No disk wwwroot => serve every https://appassets.example/* request (HTML, JS/CSS chunks,
             // KaTeX fonts, images) from the embedded manifest via WebResourceRequested.
             _embedded = new EmbeddedAppHandler(environment);
             core.AddWebResourceRequestedFilter(EmbeddedAppFilter, CoreWebView2WebResourceContext.All);
@@ -169,7 +196,9 @@ public partial class MainWindow : Window, IHostActions
 
         ConfigureSettings(core);
 
-        _router = new BridgeRouter(_state, _policy, _files, _watcher, _wallpapers, this, Dispatcher, PostJsonToWebView, _initialPaths);
+        _router = new BridgeRouter(
+            _state, _policy, _files, _watcher, _wallpapers, this, Dispatcher, PostJsonToWebView,
+            _initialPaths, _initPrewarmTask);
         _media = new LocalMediaHandler(core, _policy, _wallpapers);
         _media.Attach();
 
@@ -385,7 +414,7 @@ public partial class MainWindow : Window, IHostActions
         }
 
         try { core.Navigate(AppStartUrl); }
-        catch (Exception ex) { HostLog.Error("Navigate to app.local failed.", ex); }
+        catch (Exception ex) { HostLog.Error("Navigate to appassets.example failed.", ex); }
     }
 
     /// <summary>
@@ -511,6 +540,7 @@ public partial class MainWindow : Window, IHostActions
         {
             _webReady = true;
             _closeRequestedPending = false;
+            LogStartupMetricsOnce();
             SetWebTitleBarActive(true);
             return;
         }
@@ -537,6 +567,32 @@ public partial class MainWindow : Window, IHostActions
                 HostLog.Warn("Dev fallback navigation failed: " + ex.Message);
             }
         }
+    }
+
+    private void LogStartupMetricsOnce()
+    {
+        if (_startupMetricsLogged) return;
+        _startupMetricsLogged = true;
+        _navDoneMs = _startupWatch.ElapsedMilliseconds;
+        HostLog.Info(
+            $"Startup metrics: windowShown={_windowShownMs ?? -1}ms, " +
+            $"wv2Ready={_wv2ReadyMs ?? -1}ms, navDone={_navDoneMs}ms");
+    }
+
+    /// <summary>
+    /// First UI-ready report from the page: emit one end-to-end startup summary for the run.
+    /// </summary>
+    public void ReportUiReady(double? frontendInitMs)
+    {
+        if (_startupReadyLogged) return;
+        _startupReadyLogged = true;
+        var uiReadyMs = _startupWatch.ElapsedMilliseconds;
+        var initText = frontendInitMs.HasValue && double.IsFinite(frontendInitMs.Value)
+            ? frontendInitMs.Value.ToString("0.##", CultureInfo.InvariantCulture)
+            : "-1";
+        HostLog.Info(
+            $"Startup ready: windowShown={_windowShownMs ?? -1}ms, wv2Ready={_wv2ReadyMs ?? -1}ms, " +
+            $"navDone={_navDoneMs ?? -1}ms, uiReady={uiReadyMs}ms (frontendInit={initText}ms)");
     }
 
     private static bool SafeFileExists(string path)
@@ -717,6 +773,9 @@ public partial class MainWindow : Window, IHostActions
     }
 
     // ================================================================== IHostActions (called on the UI thread)
+
+    /// <summary>Normalized theme currently applied to the native host.</summary>
+    public string CurrentTheme => _currentTheme;
 
     /// <summary>Actual system Acrylic state after startup / the last glass or theme change.</summary>
     public bool AcrylicEnabled => _acrylicActive;
@@ -1262,27 +1321,37 @@ public partial class MainWindow : Window, IHostActions
         {
             var palette = HostTheme.Get(theme);
             var acrylic = _glassEnabled && _acrylicActive;
+            var visualsChanged =
+                !string.Equals(_appliedVisualTheme, theme, StringComparison.Ordinal) ||
+                _appliedVisualAcrylic != acrylic;
 
-            // Window.Background stays Transparent (XAML). RootGrid is transparent only while the
-            // system backdrop is really behind it; otherwise it is the opaque theme Bg.
-            RootGrid.Background = acrylic ? Brushes.Transparent : new SolidColorBrush(palette.Bg);
+            if (visualsChanged)
+            {
+                // Window.Background stays Transparent (XAML). RootGrid is transparent only while the
+                // system backdrop is really behind it; otherwise it is the opaque theme Bg.
+                RootGrid.Background = acrylic ? Brushes.Transparent : new SolidColorBrush(palette.Bg);
 
-            // With Acrylic active the title bar is a theme tint over the blurred backdrop; without
-            // it the fully opaque Top token keeps the caption readable in every theme.
-            SetResourceBrush("HostTitleBarBackground", acrylic ? WithAlpha(palette.Top, 0xA8) : palette.Top);
-            SetResourceBrush("HostTitleBarIcon", palette.TopInk);
-            SetResourceBrush("HostTitleBarBrand", palette.TopInk);
-            SetResourceBrush("HostTitleBarDoc", palette.TopMute);
-            SetResourceBrush("HostTitleBarHover", acrylic ? WithAlpha(palette.TopHover, 0xCC) : palette.TopHover);
-            SetResourceBrush("HostTitleBarActive", acrylic ? WithAlpha(palette.TopActiveBg, 0xDB) : palette.TopActiveBg);
-            SetResourceBrush("HostTitleBarHoverIcon", palette.HeadStrong);
-            SetResourceBrush("HostLogoBackground", palette.LogoBg);
-            SetResourceBrush("HostLogoInk", palette.LogoInk);
-            SetResourceBrush("HostTitleBarSeparator", WithAlpha(palette.TopMute, 0x99));
-            ApplyTaskbarIcon(theme);
+                // With Acrylic active the title bar is a theme tint over the blurred backdrop; without
+                // it the fully opaque Top token keeps the caption readable in every theme.
+                SetResourceBrush("HostTitleBarBackground", acrylic ? WithAlpha(palette.Top, 0xA8) : palette.Top);
+                SetResourceBrush("HostTitleBarIcon", palette.TopInk);
+                SetResourceBrush("HostTitleBarBrand", palette.TopInk);
+                SetResourceBrush("HostTitleBarDoc", palette.TopMute);
+                SetResourceBrush("HostTitleBarHover", acrylic ? WithAlpha(palette.TopHover, 0xCC) : palette.TopHover);
+                SetResourceBrush("HostTitleBarActive", acrylic ? WithAlpha(palette.TopActiveBg, 0xDB) : palette.TopActiveBg);
+                SetResourceBrush("HostTitleBarHoverIcon", palette.HeadStrong);
+                SetResourceBrush("HostLogoBackground", palette.LogoBg);
+                SetResourceBrush("HostLogoInk", palette.LogoInk);
+                SetResourceBrush("HostTitleBarSeparator", WithAlpha(palette.TopMute, 0x99));
+                ApplyTaskbarIcon(theme);
+                _appliedVisualTheme = theme;
+                _appliedVisualAcrylic = acrylic;
+            }
 
             // Transparent WebView2 background is what lets system Acrylic show through. When glass
             // is off or unavailable, use the opaque theme Bg so the reading surface cannot go black.
+            // Keep this cheap property application outside the cache: an early call may run before
+            // WebView2 is ready, and InitializeWebViewAsync relies on this call to apply it again.
             try
             {
                 WebView.DefaultBackgroundColor = acrylic
@@ -1319,15 +1388,24 @@ public partial class MainWindow : Window, IHostActions
     /// </summary>
     private void ApplyTaskbarIcon(string theme)
     {
+        if (_appliedIconTheme == theme && Icon != null) return;
+
         try
         {
-            var file = theme == "light"
-                ? "MarkDownReader.Day.ico"
-                : theme == "sepia"
-                    ? "MarkDownReader.EyeCare.ico"
-                    : "MarkDownReader.ico";
-            var uri = new Uri($"pack://application:,,,/Assets/{file}", UriKind.Absolute);
-            Icon = BitmapFrame.Create(uri, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            if (!_taskbarIconCache.TryGetValue(theme, out var frame))
+            {
+                var file = theme == "light"
+                    ? "MarkDownReader.Day.ico"
+                    : theme == "sepia"
+                        ? "MarkDownReader.EyeCare.ico"
+                        : "MarkDownReader.ico";
+                var uri = new Uri($"pack://application:,,,/Assets/{file}", UriKind.Absolute);
+                frame = BitmapFrame.Create(uri, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                frame.Freeze();
+                _taskbarIconCache[theme] = frame;
+            }
+            Icon = frame;
+            _appliedIconTheme = theme;
         }
         catch (Exception ex)
         {

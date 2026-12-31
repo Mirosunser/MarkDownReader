@@ -137,6 +137,161 @@ public sealed class StateStore
         }
     }
 
+    /// <summary>
+    /// Best-effort path of the first-screen active tab for background prewarming. This mirrors
+    /// the frontend's persisted metadata rules but never touches the filesystem. Returning null is
+    /// safe: the frontend simply falls back to its normal fs.readFile path.
+    /// </summary>
+    public string? GetActiveTabPathForPrewarm()
+    {
+        lock (_gate)
+        {
+            var rawRoots = ExtractRootsLocked();
+            if (rawRoots == null || rawRoots.Count == 0) return null;
+            var roots = new List<string>();
+            var rootKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in rawRoots)
+            {
+                var normalized = NormalizePrewarmPath(raw);
+                if (normalized.Length == 0) continue;
+                var key = PrewarmPathKey(normalized);
+                if (rootKeys.Add(key)) roots.Add(normalized);
+            }
+            if (roots.Count == 0) return null;
+
+            var currentRoot = roots[0];
+            if (TryGetJsonString(_state, "currentRoot", out var rawCurrentRoot))
+            {
+                var wantedKey = PrewarmPathKey(NormalizePrewarmPath(rawCurrentRoot));
+                var matched = roots.FirstOrDefault(root =>
+                    string.Equals(PrewarmPathKey(root), wantedKey, StringComparison.OrdinalIgnoreCase));
+                if (matched != null) currentRoot = matched;
+            }
+            var currentRootKey = PrewarmPathKey(currentRoot);
+
+            string? wantedTabId = null;
+            if (_state["activeTabByRoot"] is JsonObject activeMap)
+            {
+                foreach (var pair in activeMap)
+                {
+                    if (!string.Equals(PrewarmPathKey(pair.Key), currentRootKey, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (pair.Value is JsonValue value && value.TryGetValue<string>(out var id) && !string.IsNullOrWhiteSpace(id))
+                    {
+                        wantedTabId = id;
+                    }
+                    break;
+                }
+            }
+
+            if (_state["tabs"] is not JsonArray tabs) return null;
+            string? firstPath = null;
+            foreach (var item in tabs)
+            {
+                if (item is not JsonObject tab) continue;
+                if (!TryGetJsonString(tab, "path", out var rawPath)) continue;
+                var path = NormalizePrewarmPath(rawPath);
+                if (path.Length == 0) continue;
+
+                string tabRoot;
+                if (TryGetJsonString(tab, "rootPath", out var rawTabRoot) &&
+                    NormalizePrewarmPath(rawTabRoot) is { Length: > 0 } normalizedTabRoot &&
+                    roots.Any(root => string.Equals(PrewarmPathKey(root), PrewarmPathKey(normalizedTabRoot), StringComparison.OrdinalIgnoreCase)))
+                {
+                    tabRoot = roots.First(root =>
+                        string.Equals(PrewarmPathKey(root), PrewarmPathKey(normalizedTabRoot), StringComparison.OrdinalIgnoreCase));
+                }
+                else
+                {
+                    var alternative = FindDeepestPrewarmRoot(roots, path);
+                    if (alternative == null) continue;
+                    tabRoot = alternative;
+                }
+
+                if (!IsSameOrSubPrewarmPath(tabRoot, path)) continue;
+                if (!string.Equals(PrewarmPathKey(tabRoot), currentRootKey, StringComparison.OrdinalIgnoreCase)) continue;
+                firstPath ??= path;
+
+                if (wantedTabId == null) continue;
+                if (TryGetJsonString(tab, "id", out var storedId) &&
+                    string.Equals(storedId, wantedTabId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return path;
+                }
+                if (string.Equals("tab-" + PrewarmPathKey(path), wantedTabId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return path;
+                }
+            }
+            return firstPath;
+        }
+    }
+
+    /// <summary>Whether persisted appearance really uses a custom wallpaper (avoid scanning for fluid).</summary>
+    public bool NeedsWallpaperPreload()
+    {
+        lock (_gate)
+        {
+            if (_state["appearance"] is not JsonObject appearance) return false;
+            if (TryGetJsonString(appearance, "selectedWallpaperId", out var selected) &&
+                !string.IsNullOrWhiteSpace(selected))
+            {
+                return true;
+            }
+            return TryGetJsonString(appearance, "bgSource", out var bgSource) &&
+                   (string.Equals(bgSource, "image", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(bgSource, "video", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private static bool TryGetJsonString(JsonObject obj, string name, out string value)
+    {
+        value = string.Empty;
+        if (obj.TryGetPropertyValue(name, out var node) &&
+            node is JsonValue jsonValue &&
+            jsonValue.TryGetValue<string>(out var text))
+        {
+            value = text;
+            return true;
+        }
+        return false;
+    }
+
+    private static string NormalizePrewarmPath(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw.Trim()));
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static string PrewarmPathKey(string? path) =>
+        NormalizePrewarmPath(path).ToLowerInvariant();
+
+    private static bool IsSameOrSubPrewarmPath(string root, string candidate)
+    {
+        var rootKey = PrewarmPathKey(root).TrimEnd('\\');
+        var candidateKey = PrewarmPathKey(candidate);
+        if (rootKey.Length == 0) return false;
+        return string.Equals(candidateKey, rootKey, StringComparison.OrdinalIgnoreCase) ||
+               candidateKey.StartsWith(rootKey + "\\", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? FindDeepestPrewarmRoot(IReadOnlyList<string> roots, string path)
+    {
+        string? best = null;
+        foreach (var root in roots)
+        {
+            if (!IsSameOrSubPrewarmPath(root, path)) continue;
+            if (best == null || root.Length > best.Length) best = root;
+        }
+        return best;
+    }
+
     private IReadOnlyList<string>? ExtractRootsLocked()
     {
         if (!_state.TryGetPropertyValue(RootsKey, out var node)) return null;
@@ -205,6 +360,16 @@ public sealed class StateStore
     {
         lock (_gate)
         {
+            // Startup commonly re-applies the already persisted theme. Avoid a synchronous
+            // WriteThrough + flush when the in-memory document would be unchanged.
+            if (_state.TryGetPropertyValue(ThemeKey, out var existing) &&
+                existing is JsonValue existingValue &&
+                existingValue.TryGetValue<string>(out var storedTheme) &&
+                storedTheme == theme)
+            {
+                return;
+            }
+
             var before = (JsonObject)_state.DeepClone();
             try
             {
@@ -224,6 +389,14 @@ public sealed class StateStore
     {
         lock (_gate)
         {
+            if (_state.TryGetPropertyValue(GlassEnabledKey, out var existing) &&
+                existing is JsonValue existingValue &&
+                existingValue.TryGetValue<bool>(out var storedEnabled) &&
+                storedEnabled == enabled)
+            {
+                return;
+            }
+
             var before = (JsonObject)_state.DeepClone();
             try
             {

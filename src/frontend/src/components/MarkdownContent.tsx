@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { renderMarkdown } from '../markdown/renderer';
-import { renderMermaidBlocks } from '../markdown/mermaidRunner';
+import { hydrateHighlightIn, hydrateMathIn, renderMarkdown } from '../markdown/renderer';
 import { useAppStore } from '../state/useAppStore';
 import type { Heading, Theme } from '../types';
 import { copyText } from '../utils/clipboard';
@@ -37,6 +36,18 @@ function parseSourceRange(element: Element | null): { startLine: number; endLine
   return { startLine, endLine };
 }
 
+function markMermaidLoadFailure(container: HTMLElement): void {
+  container.querySelectorAll<HTMLElement>('.mermaid-block').forEach((block) => {
+    if (block.dataset.mermaidState === 'done') return;
+    block.dataset.mermaidState = 'error';
+    const errorElement = block.querySelector<HTMLElement>('.mermaid-error');
+    if (errorElement) {
+      errorElement.hidden = false;
+      errorElement.textContent = 'Mermaid 渲染失败：无法加载渲染器';
+    }
+  });
+}
+
 export function MarkdownContent({
   content,
   filePath,
@@ -60,9 +71,32 @@ export function MarkdownContent({
   useEffect(() => {
     const element = containerRef.current;
     if (!element) return;
-    void renderMermaidBlocks(element, theme).catch((error) => {
-      console.error('Mermaid renderer failed', error);
-    });
+    let cancelled = false;
+    if (element.querySelector('.mermaid-block')) {
+      void import('../markdown/mermaidRunner')
+        .then(({ renderMermaidBlocks }) => {
+          if (cancelled) return;
+          return renderMermaidBlocks(element, theme);
+        })
+        .catch((error) => {
+          if (cancelled) return;
+          console.error('Mermaid renderer failed', error);
+          markMermaidLoadFailure(element);
+        });
+    }
+    if (element.querySelector('.math-pending')) {
+      void hydrateMathIn(element).catch((error) => {
+        console.error('KaTeX renderer failed', error);
+      });
+    }
+    if (element.querySelector('code[data-highlight-pending="true"]')) {
+      void hydrateHighlightIn(element).catch((error) => {
+        console.error('highlight.js renderer failed', error);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [rendered.html, theme]);
 
   // Keep task-list checkboxes disabled in read-only mode and enabled in edit mode.

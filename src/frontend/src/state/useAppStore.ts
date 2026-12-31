@@ -68,6 +68,34 @@ let tabSequence = 0;
 let reconciling = false;
 /** Per-tab monotonic request generation for reloadExternalTab (drops stale async reads). */
 const reloadSeqByTab = new Map<string, number>();
+/** In-flight placeholder hydration promises keyed by tab id (dedupe). */
+const tabLoadPromises = new Map<string, Promise<Tab | null>>();
+/** Monotonic generation/highest request per tab (drops stale reads). */
+const tabLoadLatest = new Map<string, number>();
+let tabLoadSequence = 0;
+/** Host-prewarmed files, only consulted while init/openFile run before the map is cleared. */
+let initPreloadedFiles: Map<string, ReadFileResult> | null = null;
+let wallpapersLoaded = false;
+let wallpapersEnsurePromise: Promise<void> | null = null;
+let initStartedAt = 0;
+let initCompletedAt: number | null = null;
+let initPreloadedHit = false;
+
+export interface FrontendInitMetrics {
+  initMs: number | null;
+  preloadedHit: boolean;
+}
+
+/** Lightweight metrics for the optional app.reportStartupMetrics host telemetry. */
+export function getFrontendInitMetrics(): FrontendInitMetrics {
+  return {
+    initMs:
+      initStartedAt > 0 && initCompletedAt !== null
+        ? Math.max(0, initCompletedAt - initStartedAt)
+        : null,
+    preloadedHit: initPreloadedHit,
+  };
+}
 
 /**
  * Tab identity is deliberately independent from its path. Renaming a file must
@@ -132,6 +160,7 @@ export interface AppStore {
 
   init: () => Promise<void>;
   openFile: (path: string, options?: OpenFileOptions) => Promise<Tab | null>;
+  ensureTabLoaded: (id: string) => Promise<Tab | null>;
   closeTab: (id: string) => void;
   closeTabs: (ids: string[]) => void;
   setActiveTab: (id: string) => void;
@@ -197,8 +226,12 @@ export interface AppStore {
   handleDeleteResult: (path: string, isDirectory: boolean) => Promise<void>;
 }
 
+export function isTabLoaded(tab: Tab | null | undefined): boolean {
+  return Boolean(tab && tab.loaded !== false);
+}
+
 export function isTabDirty(tab: Tab | null | undefined): boolean {
-  return Boolean(tab && tab.content !== tab.savedContent);
+  return Boolean(tab && isTabLoaded(tab) && tab.content !== tab.savedContent);
 }
 
 export function selectActiveTab(state: {
@@ -281,7 +314,50 @@ function makeTab(rootPath: string, data: ReadFileResult, id?: string): Tab {
     pendingExternal: null,
     notice: null,
     missing: false,
+    loaded: true,
+    loading: false,
   };
+}
+
+/** Metadata-only tab shell restored at startup; disk content is read by ensureTabLoaded. */
+function makePlaceholderTab(rootPath: string, path: string, id?: string): Tab {
+  const normalizedPath = normalizePath(path);
+  return {
+    id: id || newTabId(),
+    path: normalizedPath,
+    rootPath: normalizePath(rootPath),
+    name: basename(normalizedPath),
+    content: '',
+    savedContent: '',
+    encoding: 'utf8',
+    eol: 'LF',
+    sha256: '',
+    size: 0,
+    mtimeMs: 0,
+    prevSnapshot: null,
+    externalBatchActive: false,
+    lastStepSnapshot: null,
+    externalUpdateCount: 0,
+    pendingExternal: null,
+    notice: null,
+    missing: false,
+    loaded: false,
+    loading: false,
+  };
+}
+
+function forgetTabLoad(id: string): void {
+  tabLoadPromises.delete(id);
+  tabLoadLatest.delete(id);
+}
+
+function readFileWithInitCache(path: string): Promise<ReadFileResult> {
+  const preloaded = initPreloadedFiles?.get(pathKey(path));
+  if (preloaded) {
+    initPreloadedHit = true;
+    return Promise.resolve(preloaded);
+  }
+  return invoke<ReadFileResult>('fs.readFile', { path });
 }
 
 /** True when two texts differ only by trailing newline characters (zero line changes). */
@@ -586,13 +662,17 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   async init() {
     if (get().initialized) return;
+    initStartedAt = performance.now();
+    initCompletedAt = null;
+    initPreloadedHit = false;
     try {
       const initData = await invoke<AppInitResult>('app.getInit');
       const raw: Partial<PersistedStateV1> =
         initData.state && typeof initData.state === 'object'
           ? (initData.state as Partial<PersistedStateV1>)
           : {};
-      const roots = normalizeRoots(raw.roots);
+      const persistedRoots = normalizeRoots(raw.roots);
+      const roots = [...persistedRoots];
       const systemTheme: Theme = initData.systemTheme === 'light' ? 'light' : 'dark';
       let appearance = migrateAppearance(raw.appearance, {
         theme: raw.theme,
@@ -609,6 +689,22 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         MAX_SIDEBAR_WIDTH,
       );
       const fontSize = appearance.contentFontSize;
+      const preloadedFiles = new Map<string, ReadFileResult>();
+      if (Array.isArray(initData.preloadedFiles)) {
+        for (const file of initData.preloadedFiles) {
+          if (!file || typeof file.path !== 'string') continue;
+          const normalized = normalizePath(file.path);
+          if (normalized) preloadedFiles.set(pathKey(normalized), file);
+        }
+      }
+      initPreloadedFiles = preloadedFiles;
+      const initialPaths: InitialPath[] = Array.isArray(initData.initialPaths)
+        ? initData.initialPaths
+        : [];
+      const hasCliFiles = initialPaths.some((item) => {
+        if (!item || typeof item.path !== 'string' || item.isDirectory) return false;
+        return normalizePath(item.path).length > 0;
+      });
       let currentRoot: string | null =
         typeof raw.currentRoot === 'string'
           ? (roots.find((root) => pathKey(root) === pathKey(raw.currentRoot as string)) ?? null)
@@ -625,25 +721,22 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           let rootPath =
             typeof entry.rootPath === 'string'
               ? normalizePath(entry.rootPath)
-              : (findRootForPath(roots, path) ?? dirname(path));
-          if (!roots.some((root) => pathKey(root) === pathKey(rootPath))) {
-            const alternative = findRootForPath(roots, path);
+              : (findRootForPath(persistedRoots, path) ?? dirname(path));
+          if (!persistedRoots.some((root) => pathKey(root) === pathKey(rootPath))) {
+            const alternative = findRootForPath(persistedRoots, path);
             if (!alternative) continue;
             rootPath = alternative;
           }
           if (!isSubPath(rootPath, path)) continue;
-          try {
-            const data = await invoke<ReadFileResult>('fs.readFile', { path });
-            const restoredId =
-              typeof entry.id === 'string' && entry.id && !restoredTabIds.has(entry.id)
-                ? entry.id
-                : undefined;
-            const tab = makeTab(rootPath, data, restoredId);
-            restoredTabIds.add(tab.id);
-            tabs.push(tab);
-          } catch {
-            // Persisted tab no longer exists or is unreadable; silently skip it.
-          }
+          const restoredId =
+            typeof entry.id === 'string' && entry.id && !restoredTabIds.has(entry.id)
+              ? entry.id
+              : undefined;
+          // Restore every valid tab as a metadata-only placeholder first; only the first-screen
+          // active tab is read below. Inactive placeholders are hydrated on demand.
+          const tab = makePlaceholderTab(rootPath, path, restoredId);
+          restoredTabIds.add(tab.id);
+          tabs.push(tab);
         }
       }
 
@@ -667,6 +760,37 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         }
       }
 
+      // Load only the first-screen active tab. The host prewarm is consumed by pathKey with zero
+      // extra IPC; if it is missing or unreadable, skip it and try the remaining tabs of the root
+      // in order until one loads (matching the old skip-missing-tab behavior).
+      if (currentRoot && !hasCliFiles) {
+        const rootKey = pathKey(currentRoot);
+        const activeId = activeTabByRoot[rootKey];
+        const candidates = tabs.filter((tab) => pathKey(tab.rootPath) === rootKey);
+        const activeIndex = activeId ? candidates.findIndex((tab) => tab.id === activeId) : -1;
+        if (activeIndex > 0) {
+          const [activeCandidate] = candidates.splice(activeIndex, 1);
+          candidates.unshift(activeCandidate);
+        }
+        let loadedId: string | null = null;
+        for (const candidate of candidates) {
+          try {
+            const data = await readFileWithInitCache(candidate.path);
+            const loadedTab = makeTab(candidate.rootPath, data, candidate.id);
+            const index = tabs.findIndex((tab) => tab.id === candidate.id);
+            if (index >= 0) tabs[index] = loadedTab;
+            loadedId = candidate.id;
+            break;
+          } catch {
+            // Persisted active/candidate file no longer exists or is unreadable; silently skip it.
+            const index = tabs.findIndex((tab) => tab.id === candidate.id);
+            if (index >= 0) tabs.splice(index, 1);
+          }
+        }
+        if (loadedId) activeTabByRoot[rootKey] = loadedId;
+        else delete activeTabByRoot[rootKey];
+      }
+
       const scrollByFile: Record<string, number> = {};
       if (raw.scrollByFile && typeof raw.scrollByFile === 'object') {
         for (const [key, value] of Object.entries(raw.scrollByFile)) {
@@ -677,11 +801,22 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       }
 
       let wallpapers: WallpaperItem[] = [];
-      try {
-        const listed = await invoke<WallpaperItem[]>('wallpaper.list');
-        wallpapers = Array.isArray(listed) ? listed : [];
-      } catch (error) {
-        console.warn('wallpaper.list failed', error);
+      const needsWallpapers =
+        appearance.bgSource !== 'fluid' || Boolean(appearance.selectedWallpaperId);
+      if (needsWallpapers) {
+        const preloadedWallpapers = Array.isArray(initData.wallpapers) ? initData.wallpapers : null;
+        if (preloadedWallpapers) {
+          wallpapers = preloadedWallpapers;
+          wallpapersLoaded = true;
+        } else {
+          try {
+            const listed = await invoke<WallpaperItem[]>('wallpaper.list');
+            wallpapers = Array.isArray(listed) ? listed : [];
+            wallpapersLoaded = true;
+          } catch (error) {
+            console.warn('wallpaper.list failed', error);
+          }
+        }
       }
       if (
         appearance.selectedWallpaperId &&
@@ -719,9 +854,6 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       });
 
       // Command-line paths take precedence over the persisted workspace selection.
-      const initialPaths: InitialPath[] = Array.isArray(initData.initialPaths)
-        ? initData.initialPaths
-        : [];
       let cliCurrent: string | null = null;
       const cliFiles: string[] = [];
       for (const item of initialPaths) {
@@ -739,9 +871,12 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       }
       if (cliCurrent) set({ currentRoot: cliCurrent });
 
-      // Make sure the backend path policy knows every root (including CLI-added ones).
+      // App.StartHost already seeded persisted roots. Only sync when CLI added/changed roots.
       const allowedRoots = get().roots;
-      if (allowedRoots.length > 0) {
+      const rootsChanged =
+        allowedRoots.length !== persistedRoots.length ||
+        allowedRoots.some((root, index) => pathKey(root) !== pathKey(persistedRoots[index] ?? ''));
+      if (rootsChanged) {
         try {
           await invoke('workspace.setRoots', { roots: allowedRoots });
         } catch (error) {
@@ -759,24 +894,30 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         finalRoot = get().roots[0] ?? null;
       }
       if (finalRoot !== get().currentRoot) set({ currentRoot: finalRoot });
-      if (finalRoot) {
+      // Only re-apply when the resolved theme differs from the theme the host already applied.
+      if (initData.hostTheme !== get().theme) {
         try {
-          await invoke('watcher.watchRoot', { rootPath: finalRoot });
+          await invoke('app.setTheme', { theme: get().theme });
         } catch (error) {
-          console.warn('watcher.watchRoot failed', error);
+          console.warn('app.setTheme failed', error);
         }
-      }
-      try {
-        await invoke('app.setTheme', { theme: get().theme });
-      } catch (error) {
-        console.warn('app.setTheme failed', error);
       }
       applyAppearanceDom(get().appearance, get().theme, get().acrylicEnabled);
       lastPersistSignature = JSON.stringify(buildPersisted(get()));
+      initCompletedAt = performance.now();
       set({ initialized: true, initError: null });
+      // Commit/render first, then start watching asynchronously; never block TTI on the watcher.
+      if (finalRoot) {
+        void invoke('watcher.watchRoot', { rootPath: finalRoot }).catch((error) => {
+          console.warn('watcher.watchRoot failed', error);
+        });
+      }
     } catch (error) {
       console.error('Initialisation failed', error);
+      initCompletedAt = performance.now();
       set({ initialized: true, initError: errorText(error) });
+    } finally {
+      initPreloadedFiles = null;
     }
   },
 
@@ -786,6 +927,15 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     let state = get();
     let existing = state.tabs.find((tab) => pathKey(tab.path) === pathKey(path));
     if (existing) {
+      if (!isTabLoaded(existing)) {
+        const loaded = await get().ensureTabLoaded(existing.id);
+        if (!loaded) {
+          if (!options.quiet) pushToast('无法打开文件：文件不可读或已从磁盘删除', 'error');
+          return null;
+        }
+        state = get();
+        existing = state.tabs.find((tab) => tab.id === loaded.id) ?? loaded;
+      }
       const previousActive = selectActiveTab(state);
       const root = existing.rootPath;
       const rootChanged = pathKey(state.currentRoot ?? '') !== pathKey(root);
@@ -829,7 +979,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           await invoke('workspace.setRoots', { roots: get().roots });
         }
       }
-      const data = await invoke<ReadFileResult>('fs.readFile', { path });
+      const data = await readFileWithInitCache(path);
       state = get();
       existing = state.tabs.find((tab) => pathKey(tab.path) === pathKey(path));
       if (existing) {
@@ -877,11 +1027,70 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }
   },
 
+  async ensureTabLoaded(id) {
+    const existing = get().tabs.find((tab) => tab.id === id);
+    if (!existing) return null;
+    if (isTabLoaded(existing)) return existing;
+    const inFlight = tabLoadPromises.get(id);
+    if (inFlight) return inFlight;
+
+    const seq = ++tabLoadSequence;
+    tabLoadLatest.set(id, seq);
+    const requestedPath = existing.path;
+    const requestedKey = pathKey(requestedPath);
+    let promise!: Promise<Tab | null>;
+    promise = (async () => {
+      set((state) => ({
+        tabs: state.tabs.map((tab) =>
+          tab.id === id && tab.loaded === false ? { ...tab, loading: true } : tab,
+        ),
+      }));
+      try {
+        const data = await readFileWithInitCache(requestedPath);
+        if (tabLoadLatest.get(id) !== seq) return null;
+        let loadedTab: Tab | null = null;
+        set((state) => ({
+          tabs: state.tabs.map((tab) => {
+            if (tab.id !== id) return tab;
+            if (tabLoadLatest.get(id) !== seq) return tab;
+            if (pathKey(tab.path) !== requestedKey) {
+              return tab.loading ? { ...tab, loading: false } : tab;
+            }
+            loadedTab = makeTab(tab.rootPath, data, tab.id);
+            return loadedTab;
+          }),
+        }));
+        return loadedTab;
+      } catch (error) {
+        if (tabLoadLatest.get(id) !== seq) return null;
+        const message = errorText(error);
+        const missing = /不存在|找不到|not found|does not exist|Could not find/i.test(message);
+        set((state) => ({
+          tabs: state.tabs.map((tab) => {
+            if (tab.id !== id) return tab;
+            if (pathKey(tab.path) !== requestedKey) {
+              return tab.loading ? { ...tab, loading: false } : tab;
+            }
+            return tab.loaded === false
+              ? { ...tab, loading: false, missing: missing ? true : tab.missing }
+              : tab;
+          }),
+        }));
+        return null;
+      } finally {
+        if (tabLoadPromises.get(id) === promise) tabLoadPromises.delete(id);
+      }
+    })();
+    tabLoadPromises.set(id, promise);
+    return promise;
+  },
+
   closeTab(id) {
     const state = get();
     const index = state.tabs.findIndex((tab) => tab.id === id);
     if (index < 0) return;
     reloadSeqByTab.delete(id);
+    forgetTabLoad(id);
     const tab = state.tabs[index];
     const rootKey = pathKey(tab.rootPath);
     const wasActive = state.activeTabByRoot[rootKey] === id;
@@ -901,6 +1110,11 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       diffOpen: wasActive ? false : state.diffOpen,
       diffOverride: wasActive ? null : state.diffOverride,
     });
+    if (wasActive) {
+      const nextId = activeMap[rootKey];
+      const next = nextId ? remaining.find((tab) => tab.id === nextId) : undefined;
+      if (next && !isTabLoaded(next)) void get().ensureTabLoaded(next.id);
+    }
   },
 
   closeTabs(ids) {
@@ -913,7 +1127,10 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     // Remove every target tab in one update (and therefore one persistence pass).
     const remaining = state.tabs.filter((tab) => !idSet.has(tab.id));
     const activeMap = { ...state.activeTabByRoot };
-    for (const tab of closing) reloadSeqByTab.delete(tab.id);
+    for (const tab of closing) {
+      reloadSeqByTab.delete(tab.id);
+      forgetTabLoad(tab.id);
+    }
 
     // Only roots whose currently active tab is being closed need a new active tab.
     const affectedRootKeys = new Set<string>();
@@ -959,6 +1176,14 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       diffOpen: activeClosed ? false : state.diffOpen,
       diffOverride: activeClosed ? null : state.diffOverride,
     });
+    const nextIdsToLoad: string[] = [];
+    for (const rootKey of affectedRootKeys) {
+      const nextId = activeMap[rootKey];
+      if (!nextId) continue;
+      const next = remaining.find((tab) => tab.id === nextId);
+      if (next && !isTabLoaded(next)) nextIdsToLoad.push(next.id);
+    }
+    for (const nextId of nextIdsToLoad) void get().ensureTabLoaded(nextId);
   },
 
   setActiveTab(id) {
@@ -974,6 +1199,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       diffOpen: previous?.id === id ? current.diffOpen : false,
       diffOverride: previous?.id === id ? current.diffOverride : null,
     }));
+    if (!isTabLoaded(tab)) void get().ensureTabLoaded(id);
     if (rootChanged) {
       void invoke('watcher.watchRoot', { rootPath: tab.rootPath }).catch((error) => {
         pushToast(`监听目录失败：${errorText(error)}`, 'error');
@@ -999,6 +1225,10 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       diffOpen: false,
       diffOverride: null,
     }));
+    if (active) {
+      const activeTab = get().tabs.find((tab) => tab.id === active);
+      if (activeTab && !isTabLoaded(activeTab)) void get().ensureTabLoaded(activeTab.id);
+    }
     void get().reconcileActiveTab();
     try {
       await invoke('watcher.watchRoot', { rootPath: normalized });
@@ -1058,7 +1288,10 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }
     const scrollByFile = { ...state.scrollByFile };
     for (const tab of removedTabs) delete scrollByFile[pathKey(tab.path)];
-    for (const tab of removedTabs) reloadSeqByTab.delete(tab.id);
+    for (const tab of removedTabs) {
+      reloadSeqByTab.delete(tab.id);
+      forgetTabLoad(tab.id);
+    }
     set({
       roots: remainingRoots,
       tabs: remainingTabs,
@@ -1091,6 +1324,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     if (state.roots.length === 0) return;
     const count = state.roots.length;
     reloadSeqByTab.clear();
+    tabLoadPromises.clear();
+    tabLoadLatest.clear();
     set({
       roots: [],
       currentRoot: null,
@@ -1113,7 +1348,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   setTabContent(id, content) {
     set((state) => {
       const current = state.tabs.find((tab) => tab.id === id);
-      if (!current || current.content === content) return state;
+      if (!current || !isTabLoaded(current) || current.loading) return state;
+      if (current.content === content) return state;
       return {
         tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, content } : tab)),
       };
@@ -1123,7 +1359,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   async saveTab(id) {
     const state = get();
     const tab = id ? state.tabs.find((item) => item.id === id) : selectActiveTab(state);
-    if (!tab) return false;
+    if (!tab || !isTabLoaded(tab) || tab.loading) return false;
     if (tab.content === tab.savedContent) return true;
     const savedText = tab.content;
     const baseBefore = tab.savedContent;
@@ -1173,6 +1409,12 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   },
 
   async refreshTabFromDisk(id) {
+    const tab = get().tabs.find((item) => item.id === id);
+    if (!tab) return;
+    if (!isTabLoaded(tab)) {
+      await get().ensureTabLoaded(id);
+      return;
+    }
     await reloadExternalTab(id);
   },
 
@@ -1254,8 +1496,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   openDiff() {
     const tab = selectActiveTab(get());
-    if (!tab) {
-      pushToast('没有打开的文件', 'info');
+    if (!tab || !isTabLoaded(tab) || tab.loading) {
+      pushToast(tab ? '文件尚未载入完成' : '没有打开的文件', 'info');
       return false;
     }
     if (tab.prevSnapshot === null) {
@@ -1268,6 +1510,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   openConflictDiff(id) {
     const tab = get().tabs.find((item) => item.id === id);
+    if (!tab || !isTabLoaded(tab) || tab.loading) return false;
     if (!tab?.pendingExternal) {
       if (tab?.notice?.kind === 'updated') return get().openDiff();
       pushToast('暂无可对比的磁盘版本', 'info');
@@ -1396,6 +1639,13 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   openSettings() {
     set({ settingsOpen: true });
+    if (!wallpapersLoaded && !wallpapersEnsurePromise) {
+      wallpapersEnsurePromise = get()
+        .refreshWallpapers()
+        .finally(() => {
+          wallpapersEnsurePromise = null;
+        });
+    }
   },
 
   closeSettings() {
@@ -1411,6 +1661,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       const listed = await invoke<WallpaperItem[]>('wallpaper.list');
       const wallpapers = Array.isArray(listed) ? listed : [];
       set({ wallpapers });
+      wallpapersLoaded = true;
       const appearance = get().appearance;
       if (
         appearance.selectedWallpaperId &&
@@ -1419,6 +1670,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         await get().updateAppearance({ selectedWallpaperId: null, bgSource: 'fluid' });
       }
     } catch (error) {
+      wallpapersLoaded = false;
       console.warn('wallpaper.list failed', error);
     }
   },
@@ -1602,8 +1854,13 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   requestDocFind(preferCodeMirror = false) {
     const state = get();
-    if (!selectActiveTab(state)) {
+    const active = selectActiveTab(state);
+    if (!active) {
       pushToast('没有打开的文件', 'info');
+      return;
+    }
+    if (!isTabLoaded(active) || active.loading) {
+      void get().ensureTabLoaded(active.id);
       return;
     }
     const useCodeMirror =
@@ -1651,11 +1908,29 @@ export const useAppStore = create<AppStore>()((set, get) => ({
    * events; the normal hot-reload path remains event-driven.
    */
   async reconcileActiveTab() {
-    if (reconciling) return;
     const state = get();
-    if (!state.appearance.autoReloadExternal) return;
     const active = selectActiveTab(state);
     if (!active) return;
+    if (!isTabLoaded(active)) {
+      if (active.missing) {
+        // A missing placeholder is kept quiet; only re-attempt hydration if the file actually
+        // reappears on disk (otherwise every foreground reconcile would flash "loading").
+        let stat: { exists?: boolean } | null = null;
+        try {
+          stat = await invoke<{ exists?: boolean }>('fs.statFile', { path: active.path });
+        } catch {
+          return;
+        }
+        const current = selectActiveTab(get());
+        if (!current || current.id !== active.id || !current.missing || isTabLoaded(current)) return;
+        if (stat?.exists === true) await get().ensureTabLoaded(current.id);
+        return;
+      }
+      await get().ensureTabLoaded(active.id);
+      return;
+    }
+    if (reconciling) return;
+    if (active.loading || !state.appearance.autoReloadExternal) return;
     const tabId = active.id;
     const initialPath = active.path;
     reconciling = true;
@@ -1696,6 +1971,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     if (kind === 'rescan') {
       const state = get();
       for (const tab of state.tabs) {
+        if (!isTabLoaded(tab)) continue;
         if (!state.currentRoot || isSubPath(state.currentRoot, tab.path)) {
           await reloadExternalTab(tab.id);
         }
@@ -1723,8 +1999,16 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         )
         .map((tab) => tab.id);
       await get().handleRenameResult(oldPath, path, Boolean(payload.isDirectory));
-      for (const id of sourceIds) await reloadExternalTab(id);
-      for (const id of overwrittenTargetIds) await reloadExternalTab(id);
+      for (const id of sourceIds) {
+        if (get().tabs.some((tab) => tab.id === id && isTabLoaded(tab))) {
+          await reloadExternalTab(id);
+        }
+      }
+      for (const id of overwrittenTargetIds) {
+        if (get().tabs.some((tab) => tab.id === id && isTabLoaded(tab))) {
+          await reloadExternalTab(id);
+        }
+      }
       return;
     }
     if (kind === 'deleted' || payload.exists === false) {
@@ -1740,7 +2024,9 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }
     if (kind === 'created' || kind === 'changed') {
       if (payload.isDirectory) return;
-      const affected = get().tabs.filter((tab) => pathKey(tab.path) === pathKey(path));
+      const affected = get().tabs.filter(
+        (tab) => isTabLoaded(tab) && pathKey(tab.path) === pathKey(path),
+      );
       for (const tab of affected) {
         if (tab.sha256 !== payload.sha256 || tab.missing) {
           await reloadExternalTab(tab.id);
@@ -1780,6 +2066,10 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     const oldKey = pathKey(oldPath);
     const newKey = pathKey(newPath);
     const before = get();
+    const renamedIds = before.tabs
+      .filter((tab) => (isDirectory ? isSubPath(oldPath, tab.path) : pathKey(tab.path) === oldKey))
+      .map((tab) => tab.id);
+    for (const id of renamedIds) forgetTabLoad(id);
     const rootChanged =
       before.roots.some((root) =>
         isDirectory ? isSubPath(oldPath, root) : pathKey(root) === oldKey,
@@ -1803,7 +2093,13 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         if (!matches) return tab;
         const nextPath = mapPath(tab.path);
         const nextRoot = mapPath(tab.rootPath);
-        return { ...tab, path: nextPath, rootPath: nextRoot, name: basename(nextPath) };
+        return {
+          ...tab,
+          path: nextPath,
+          rootPath: nextRoot,
+          name: basename(nextPath),
+          loading: false,
+        };
       });
       const activeTabByRoot: Record<string, string> = {};
       for (const [key, value] of Object.entries(state.activeTabByRoot)) {
@@ -1826,6 +2122,15 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     });
 
     const after = get();
+    const activeAfter = selectActiveTab(after);
+    if (
+      activeAfter &&
+      renamedIds.includes(activeAfter.id) &&
+      !isTabLoaded(activeAfter) &&
+      !activeAfter.loading
+    ) {
+      void get().ensureTabLoaded(activeAfter.id);
+    }
     try {
       if (JSON.stringify(before.roots) !== JSON.stringify(after.roots)) {
         await invoke('workspace.setRoots', { roots: after.roots });
@@ -1847,7 +2152,10 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         isDirectory ? isSubPath(path, tab.path) : pathKey(tab.path) === key;
       const removed = state.tabs.filter(matchesTab);
       const tabs = state.tabs.filter((tab) => !matchesTab(tab));
-      for (const tab of removed) reloadSeqByTab.delete(tab.id);
+      for (const tab of removed) {
+        reloadSeqByTab.delete(tab.id);
+        forgetTabLoad(tab.id);
+      }
       const roots = state.roots.filter((root) =>
         isDirectory ? !isSubPath(path, root) : pathKey(root) !== key,
       );
@@ -1904,6 +2212,10 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       };
     });
     const after = get();
+    const activeAfter = selectActiveTab(after);
+    if (activeAfter && !isTabLoaded(activeAfter)) {
+      void get().ensureTabLoaded(activeAfter.id);
+    }
     try {
       if (JSON.stringify(before.roots) !== JSON.stringify(after.roots)) {
         await invoke('workspace.setRoots', { roots: after.roots });

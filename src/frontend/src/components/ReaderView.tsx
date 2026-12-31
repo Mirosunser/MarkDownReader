@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Pencil, Quote, Save, X } from 'lucide-react';
 import { MarkdownContent, type EditableBlockRequest } from './MarkdownContent';
-import { MermaidModal } from './MermaidModal';
 import { useMarkdownLinks } from './useMarkdownLinks';
-import { selectActiveTab, useAppStore } from '../state/useAppStore';
+import { isTabLoaded, selectActiveTab, useAppStore } from '../state/useAppStore';
 import { copyText } from '../utils/clipboard';
 import { pathKey, relativePath } from '../utils/path';
 import { scrollToAnchorIn } from '../utils/dom';
 import { getLineSlice, replaceLineSlice, toggleTaskCheckboxAt } from '../utils/sourceBlocks';
+
+const MermaidModalLazy = lazy(() =>
+  import('./MermaidModal').then((module) => ({ default: module.MermaidModal })),
+);
 
 interface SelectionState {
   x: number;
@@ -443,7 +446,8 @@ export function ReaderView() {
     }
   }
 
-  if (!tab) return null;
+  // The wrapper shows the loading state; never render a placeholder empty document as content.
+  if (!tab || !isTabLoaded(tab) || tab.loading) return null;
 
   return (
     <div className="reader-pane">
@@ -562,12 +566,14 @@ export function ReaderView() {
         </div>
       )}
       {mermaid && (
-        <MermaidModal
-          svg={mermaid.svg}
-          source={mermaid.source}
-          theme={theme}
-          onClose={() => setMermaid(null)}
-        />
+        <Suspense fallback={null}>
+          <MermaidModalLazy
+            svg={mermaid.svg}
+            source={mermaid.source}
+            theme={theme}
+            onClose={() => setMermaid(null)}
+          />
+        </Suspense>
       )}
     </div>
   );
